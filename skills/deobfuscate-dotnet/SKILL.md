@@ -121,7 +121,7 @@ The goal: disable checks that prevent analysis.
 - **One method at a time** — don't batch patches until you're confident
 - If Roslyn compilation fails, try simplifying the C# — avoid lambdas and complex expressions, use temporary variables
 - Members with names that are not valid C# are written by token: `T_02000005`, `M_0600000A`, `F_04000003`
-- For small changes, or when C# cannot express the code, use `patch_il` with the offsets from `get_method_il`; it refuses patches that break the method
+- For small changes, or when C# cannot express the code, use `patch_il` with the offsets from `get_method_il`; it refuses patches that break stack balance or control flow, but does not check operand types, so run the saved file to confirm
 - Patches live in memory only; `save_assembly` writes them to a new file
 
 ### Tool Quick Reference

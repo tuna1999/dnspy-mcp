@@ -59,7 +59,7 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 | `get_method_body` | IL bytes with MaxStack/InitLocals info |
 | `get_il_opcodes_formatted` | Formatted IL opcodes with offsets and line indices |
 | `update_method_body` | Patch a method body using C# statements (dry-run supported) |
-| `patch_il` | Replace, insert or nop single IL instructions; refuses patches that break the method. For obfuscated code (dry-run supported) |
+| `patch_il` | Replace, insert or nop single IL instructions; refuses patches that break stack balance or control flow (operand types are not checked). For obfuscated code (dry-run supported) |
 
 ### Cross-References
 | Tool | Description |
