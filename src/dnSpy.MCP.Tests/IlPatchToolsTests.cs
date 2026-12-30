@@ -177,6 +177,20 @@ public sealed class IlPatchToolsTests : IDisposable {
     }
 
     [Fact]
+    public void Methods_of_generic_types_can_be_renamed() {
+        Load(Sample);
+        Patch("PatchNS.Plain::Length", "return new PatchNS.Box<string>(s).Peek().Length;");
+
+        foreach (var name in new[] { "Peek", "PeekAgain" })
+            _rename.RenameMethod("SampleLibrary", "PatchNS", "Box`1", name, name + "2", dryRun: false)
+                .Should().StartWith("Renamed 1 methods");
+
+        var plain = SaveAndRun().GetType("PatchNS.Plain")!;
+        Call(plain, "Unbox", null, "ab").Should().Be("abab");
+        Call(plain, "Length", null, "abc").Should().Be(3);
+    }
+
+    [Fact]
     public void Patches_that_cannot_work_leave_the_method_alone() {
         var method = Load(Sample).Find("PatchNS.Plain", false).FindMethod("Answer");
         var before = method.Body;

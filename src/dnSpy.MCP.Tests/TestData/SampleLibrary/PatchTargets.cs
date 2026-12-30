@@ -6,6 +6,8 @@ namespace PatchNS {
     public class Box<T> where T : class {
         private T _item;
         public Box(T item) { _item = item; }
+        public T Peek() => _item;
+        public T PeekAgain() => Peek();
         public T Swap<U>(U[] others, ref int count, out string text) where U : struct { text = ""; return null!; }
 
         public class Inner<V> {
@@ -23,6 +25,7 @@ namespace PatchNS {
         public int Secret() => _secret;
         public static int Answer() => 1;
         public static int Length(string s) => s.Length;
+        public static string Unbox(string s) => new Box<string>(s).Peek() + new Box<string>(s).PeekAgain();
         public static T Same<T>(T value) => value;
         public static int Parse(string s) {
             try { return int.Parse(s); }

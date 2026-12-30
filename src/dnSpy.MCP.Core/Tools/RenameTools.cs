@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Text;
 using dnlib.DotNet;
 using dnSpy.MCP.Core.Mcp;
@@ -122,7 +124,7 @@ namespace dnSpy.MCP.Core.Tools {
                 return $"Class '{@namespace}.{className}' not found in assembly '{assembly}'.";
 
             var plan = new StringBuilder();
-            var changedCount = 0;
+            var matches = new HashSet<MethodDef>();
 
             foreach (var method in targetType.Methods) {
                 var name = method.Name.String;
@@ -134,10 +136,7 @@ namespace dnSpy.MCP.Core.Tools {
                     continue;
 
                 plan.AppendLine($"{targetType.FullName}::{name} => {newName}");
-                if (!dryRun) {
-                    method.Name = (UTF8String)newName;
-                    changedCount++;
-                }
+                matches.Add(method);
             }
 
             if (plan.Length == 0)
@@ -148,8 +147,29 @@ namespace dnSpy.MCP.Core.Tools {
             if (dryRun)
                 return $"[DRY RUN] Method rename plan:\n{plan}";
 
+            // Resolve by the old name, so before any method is renamed.
+            var references = ReferencesTo(matches, targetType.Module);
+            foreach (var method in matches)
+                method.Name = (UTF8String)newName;
+            foreach (var reference in references)
+                reference.Name = (UTF8String)newName;
+
             var saveResult = RefreshAfterRename(targetType.Module);
-            return $"Renamed {changedCount} methods in '{targetType.FullName}'.{saveResult}";
+            return $"Renamed {matches.Count} methods in '{targetType.FullName}'.{saveResult}";
+        }
+
+        /// <summary>
+        /// Methods of generic types are called through references that hold the name, even from
+        /// inside the same module. The walk covers method bodies because dnlib creates a separate
+        /// reference object for each generic context.
+        /// </summary>
+        private static List<MemberRef> ReferencesTo(HashSet<MethodDef> methods, ModuleDef module) {
+            var names = methods.Select(m => m.Name).ToHashSet();
+            return new MemberFinder().FindAll(module).MemberRefs.Keys
+                .Where(r => r.IsMethodRef && names.Contains(r.Name)
+                    && r.DeclaringType?.ScopeType is TypeDef
+                    && r.ResolveMethod() is { } method && methods.Contains(method))
+                .ToList();
         }
 
         private string RefreshAfterRename(ModuleDef? module) {
