@@ -526,14 +526,14 @@ namespace dnSpy.MCP.Core.Mcp
                 return JsonRpc.MakeError(request["id"], -32601, $"Unknown tool: {toolName}");
             }
 
-            // Declared OUTSIDE the try: the TimeoutException catch must cancel it
-            // deterministically (WaitAsync's own timer can win the race against the
-            // CTS timer), and the finally disposes it on every path.
+            // The only clock for this call: it covers the wait for the gate, stops the tool and
+            // ends our await. With a second timer the tool could be cancelled first, and its
+            // cut-short result would reach the client as a success.
             CancellationTokenSource? timeoutCts = null;
             try
             {
                 var timeout = TimeSpan.FromSeconds(_settings.ToolTimeoutSeconds);
-                // Auto-cancel at the same instant WaitAsync gives up. Without this, an abandoned
+                // Cancel the tool too, not just our await. Without this, an abandoned
                 // slow decompile (obfuscated malware methods can run for minutes) keeps burning
                 // a thread-pool thread after the client already got the timeout error — retries
                 // pile up and everything gets slower. ToolCallScope flows the token into
@@ -544,7 +544,7 @@ namespace dnSpy.MCP.Core.Mcp
                 var lease = await _toolGate.EnterAsync(tool.Access, timeoutCts.Token);
 
                 // Release via a continuation attached to the invoke task itself, NOT an outer
-                // finally: WaitAsync(timeout) abandons the await, not the task. A timed-out
+                // finally: WaitAsync abandons the await, not the task. A timed-out
                 // call keeps running and must keep holding the gate until it actually
                 // finishes — releasing early would let the next mutation overlap it and race
                 // on shared dnlib metadata. ContinueWith observes t.Exception so a call that
@@ -552,7 +552,9 @@ namespace dnSpy.MCP.Core.Mcp
                 var invokeTask = Task.Run(() => tool.Invoke(arguments));
                 _ = invokeTask.ContinueWith(t => { _ = t.Exception; lease.Dispose(); }, TaskScheduler.Default);
 
-                var result = await invokeTask.WaitAsync(timeout);
+                var result = await invokeTask.WaitAsync(timeoutCts.Token);
+                // The tool may notice the cancellation and return before the await does.
+                timeoutCts.Token.ThrowIfCancellationRequested();
 
                 var content = new JsonArray
                 {
@@ -568,14 +570,8 @@ namespace dnSpy.MCP.Core.Mcp
                     ["content"] = content
                 });
             }
-            catch (Exception ex) when (ex is TimeoutException
-                || (ex is OperationCanceledException && timeoutCts?.IsCancellationRequested == true))
+            catch (Exception) when (timeoutCts?.IsCancellationRequested == true)
             {
-                // WaitAsync runs its OWN timer; it can fire before timeoutCts's timer
-                // (observed on loaded CI runners). Cancel deterministically here — the
-                // finally's dispose would otherwise retire the source uncancelled and
-                // the in-flight tool would never observe ToolCallScope cancellation.
-                timeoutCts?.Cancel();
                 McpLogger.Warn($"Tool '{toolName}' timed out after {_settings.ToolTimeoutSeconds}s");
                 return JsonRpc.MakeError(request["id"], -32603, $"Tool execution timed out after {_settings.ToolTimeoutSeconds} seconds");
             }

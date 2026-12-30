@@ -23,7 +23,7 @@ namespace dnSpy.MCP.Tests;
 /// cannot reach with tools/list alone:
 ///   - Mutation serialization: two concurrent connections calling an update_-prefixed
 ///     tool must not interleave (see ToolGate).
-///   - Tool timeout: WaitAsync(timeout) must return -32603 AND actually cancel the
+///   - Tool timeout: the host must return -32603 AND actually cancel the
 ///     in-flight work via ToolCallScope (regression: dropping ToolCallScope.Set
 ///     reintroduces the abandoned-decompile CPU burn with all tests green).
 ///   - TargetInvocationException unwrap: the client must see the tool's real error
@@ -152,6 +152,26 @@ public class McpServerHostToolExecutionTests {
                 await Task.Delay(50);
             Assert.True(StubTools.WasCancelled,
                 "tool kept running after the client got the timeout error — ToolCallScope cancellation not propagated");
+        }
+        finally { host.Stop(); host.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Timeout_is_reported_even_when_the_call_first_waited_for_the_gate() {
+        // The wait used to count for the tool's cancellation but not for the host's own
+        // timer, so the cancelled tool's partial result was returned as a success.
+        StubTools.Journal.Clear();
+        var (host, port) = StartServer(s => s.ToolTimeoutSeconds = 1);
+        try {
+            var blocker = Task.Run(() => SendAsync(port, ToolCallBody("update_slow_thing", "{\"ms\":600}")));
+            var sw = Stopwatch.StartNew();
+            while (StubTools.Journal.IsEmpty && sw.Elapsed < TimeSpan.FromSeconds(5))
+                await Task.Delay(10);
+
+            var response = await SendAsync(port, ToolCallBody("slow_cancellable"));
+            Assert.Contains("-32603", response);
+            Assert.Contains("timed out", response);
+            await blocker;
         }
         finally { host.Stop(); host.Dispose(); }
     }
