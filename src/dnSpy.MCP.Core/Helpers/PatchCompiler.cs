@@ -111,13 +111,31 @@ public static unsafe class {PatchClass}{Generics(_typeParams)} {{
         }
 
         private static object Import(Importer importer, object operand) => operand switch {
-            MemberRef { IsFieldRef: true } f => importer.Import((IField)f),
+            MemberRef { IsFieldRef: true } f => ToDefinition(importer.Import((IField)f)),
             FieldDef f => importer.Import((IField)f),
-            IMethod m => importer.Import(m),
+            IMethod m => ToDefinition(importer.Import(m)),
             ITypeDefOrRef t => importer.Import(t),
             MethodSig s => importer.Import(s),
             _ => operand,
         };
+
+        /// <summary>
+        /// The target's own members must be used directly: a reference finds them by name, so
+        /// renaming the member later would leave the patch calling something that is gone.
+        /// </summary>
+        private static object ToDefinition(object imported) {
+            switch (imported) {
+            case MethodSpec spec:
+                spec.Method = (IMethodDefOrRef)ToDefinition(spec.Method);
+                return spec;
+            case MemberRef { Class: TypeDef owner } r:
+                return (r.IsFieldRef
+                    ? owner.FindField(r.Name, r.FieldSig, SigComparerOptions.DontCompareTypeScope)
+                    : (object?)owner.FindMethod(r.Name, r.MethodSig, SigComparerOptions.DontCompareTypeScope)) ?? r;
+            default:
+                return imported;
+            }
+        }
 
         private string TypeName(TypeSig? sig) {
             sig = sig.RemovePinnedAndModifiers();

@@ -22,6 +22,7 @@ public sealed class IlPatchToolsTests : IDisposable {
     private readonly IlPatchTools _patch;
     private readonly AnalysisTools _analysis;
     private readonly AssemblyTools _assemblies;
+    private readonly RenameTools _rename;
 
     public IlPatchToolsTests() {
         var ctx = new McpContext(_loader, new NoDecompiler(),
@@ -29,6 +30,7 @@ public sealed class IlPatchToolsTests : IDisposable {
         _patch = new IlPatchTools(ctx);
         _analysis = new AnalysisTools(ctx);
         _assemblies = new AssemblyTools(ctx);
+        _rename = new RenameTools(ctx);
     }
 
     /// <summary>The decompiler DLLs are not in the test output, and patching does not use them.</summary>
@@ -157,6 +159,21 @@ public sealed class IlPatchToolsTests : IDisposable {
         var saved = SaveAndRun().GetTypes().Single(t => t.Name == "\u0001");
         saved.GetMethods().Single(m => m.Name == "???" && !m.IsStatic)
             .Invoke(Activator.CreateInstance(saved), null).Should().Be(15);
+    }
+
+    [Fact]
+    public void Members_used_by_a_patch_can_be_renamed_afterwards() {
+        var plain = Load(Sample).Find("PatchNS.Plain", false);
+        Patch("PatchNS.Plain::Secret", "return @this._secret;");
+        Patch("PatchNS.Plain::Answer",
+            "return PatchNS.Plain.Same<int>(PatchNS.Plain.Length(\"abc\")) + new PatchNS.Plain().Secret();");
+
+        plain.FindField("_secret").Name = "renamed";
+        foreach (var name in new[] { "Same", "Length", "Secret" })
+            _rename.RenameMethod("SampleLibrary", "PatchNS", "Plain", name, name + "2", dryRun: false)
+                .Should().StartWith("Renamed 1 methods");
+
+        Call(SaveAndRun().GetType("PatchNS.Plain")!, "Answer", null).Should().Be(8);
     }
 
     [Fact]

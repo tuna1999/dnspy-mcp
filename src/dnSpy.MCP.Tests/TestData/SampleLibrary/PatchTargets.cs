@@ -23,6 +23,7 @@ namespace PatchNS {
         public int Secret() => _secret;
         public static int Answer() => 1;
         public static int Length(string s) => s.Length;
+        public static T Same<T>(T value) => value;
         public static int Parse(string s) {
             try { return int.Parse(s); }
             catch (FormatException) { return -1; }
