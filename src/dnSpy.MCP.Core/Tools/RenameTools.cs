@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Text;
 using dnlib.DotNet;
+using dnSpy.MCP.Core.Helpers;
 using dnSpy.MCP.Core.Mcp;
 
 namespace dnSpy.MCP.Core.Tools {
@@ -102,7 +103,7 @@ namespace dnSpy.MCP.Core.Tools {
             return $"Renamed class: {oldFullName} => {newFullName}.{saveResult}";
         }
 
-        [Description("Renames methods in a class by exact or partial match. Use dryRun=true (default) to preview first.")]
+        [Description("Renames methods in a class by exact or partial match, together with the overrides and interface methods that must keep the same name. Refused if one of those is in another assembly. Use dryRun=true (default) to preview first.")]
         public string RenameMethod(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
             [Description("Namespace containing the class")] string @namespace,
@@ -123,7 +124,6 @@ namespace dnSpy.MCP.Core.Tools {
             if (targetType == null)
                 return $"Class '{@namespace}.{className}' not found in assembly '{assembly}'.";
 
-            var plan = new StringBuilder();
             var matches = new HashSet<MethodDef>();
 
             foreach (var method in targetType.Methods) {
@@ -132,20 +132,21 @@ namespace dnSpy.MCP.Core.Tools {
                     ? name.Contains(methodName, StringComparison.Ordinal)
                     : string.Equals(name, methodName, StringComparison.Ordinal);
 
-                if (!matched)
-                    continue;
-
-                plan.AppendLine($"{targetType.FullName}::{name} => {newName}");
-                matches.Add(method);
+                if (matched)
+                    matches.Add(method);
             }
 
-            if (plan.Length == 0)
+            if (matches.Count == 0)
                 return partialMatch
                     ? $"No methods containing '{methodName}' found in '{targetType.FullName}'."
                     : $"Method '{methodName}' not found in '{targetType.FullName}'.";
 
+            var matchCount = matches.Count;
+            if (MethodFamily.Expand(matches, targetType.Module) is { } problem)
+                return $"Error: {problem} Nothing was renamed.";
+
             if (dryRun)
-                return $"[DRY RUN] Method rename plan:\n{plan}";
+                return $"[DRY RUN] Method rename plan:\n{string.Concat(matches.Select(m => $"{m.DeclaringType.FullName}::{m.Name} => {newName}\n"))}";
 
             // Resolve by the old name, so before any method is renamed.
             var references = ReferencesTo(matches, targetType.Module);
@@ -155,7 +156,8 @@ namespace dnSpy.MCP.Core.Tools {
                 reference.Name = (UTF8String)newName;
 
             var saveResult = RefreshAfterRename(targetType.Module);
-            return $"Renamed {matches.Count} methods in '{targetType.FullName}'.{saveResult}";
+            var related = matches.Count == matchCount ? "" : $" Also renamed {matches.Count - matchCount} related overrides and interface methods.";
+            return $"Renamed {matchCount} methods in '{targetType.FullName}'.{related}{saveResult}";
         }
 
         /// <summary>

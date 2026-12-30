@@ -118,7 +118,7 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 |------|-------------|
 | `rename_namespace` | Rename a namespace across matching types (dry-run supported) |
 | `rename_class` | Rename one class in an assembly+namespace (dry-run supported) |
-| `rename_method` | Rename methods by exact or partial match (dry-run supported) |
+| `rename_method` | Rename methods by exact or partial match, together with related overrides and interface methods (dry-run supported) |
 
 ### Debugger *(Extension only — needs the dnSpy host; not in headless)*
 | Tool | Description |
@@ -164,6 +164,7 @@ Unavailable/optimized-out values retain provider errors rather than fake nulls.
 - **Multiple assemblies?** Call `list_loaded_assemblies` first; search tools accept an optional `assembly` parameter to scope results.
 - **Method identifiers** — all method-accepting tools resolve hex tokens, plain tokens, full names, then short names via one shared resolver. Prefer full names (`Namespace.Class::Method`) to avoid ambiguity.
 - **Mutating tools** (`rename_*`, `update_method_body`, `patch_il`) are dry-run by default — pass `dryRun: false` to apply, then `save_assembly` to write the result to a new file.
+- **Rename limits** — `rename_method` refuses a method that overrides or implements one from another assembly, such as `ToString` or `Dispose`. Callers in other assemblies and names stored in strings (reflection) are not updated.
 
 ## Getting Started
 
