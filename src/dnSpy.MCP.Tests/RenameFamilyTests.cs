@@ -15,7 +15,7 @@ namespace dnSpy.MCP.Tests;
 /// <summary>Renames methods tied to others by overrides and interfaces, then runs the saved code.</summary>
 public sealed class RenameFamilyTests : IDisposable {
     private const string Expected =
-        "implicit implicit explicit explicit-generic own int string base mid leaf unrelated holder outside extra 7";
+        "implicit implicit explicit explicit-generic own int string base mid leaf unrelated holder outside extra 7 dim";
 
     private readonly string _dir = Directory.CreateTempSubdirectory("dnspy-mcp-rename").FullName;
     private readonly DnlibAssemblyLoader _loader = new();
@@ -65,6 +65,8 @@ public sealed class RenameFamilyTests : IDisposable {
     [InlineData("Holder", "Hid", "Holder IHidden")]
     [InlineData("Outside", "System.IComparable.CompareTo", "Outside")]
     [InlineData("Outside", "Extra", "Outside")]
+    [InlineData("IBaseDim", "Dim", "IBaseDim")]
+    [InlineData("IDim", "FamilyNS.IBaseDim.Dim", "IDim")]
     public void Related_methods_are_renamed_together_and_the_saved_code_runs(string type, string method, string renamed) {
         Rename(type, method).Should().StartWith("Renamed");
         TypesWith("Renamed").Should().Equal(renamed.Split(' '));

@@ -30,6 +30,10 @@ namespace FamilyNS {
     public class Holder { public string Hid() => "holder"; }
     public class Inherits : Holder, IHidden { }
 
+    public interface IBaseDim { string Dim(); }
+    public interface IDim : IBaseDim { string IBaseDim.Dim() => "dim"; }
+    public class UsesDim : IDim { }
+
     public class Outside : IDisposable, IComparable {
         public void Dispose() { }
         public virtual string Extra() => "extra";
@@ -44,6 +48,7 @@ namespace FamilyNS {
             ((IGeneric<int>)new Mixed()).Do(1), ((IGeneric<string>)new Mixed()).Do(""),
             new Base<int, int>().Vm(1, 1), ((Base<string, int>)new Mid<int, string>()).Vm("", 1),
             ((Base<string, int>)new Leaf()).Vm("", 1), new Leaf().Vm(1, ""),
-            ((IHidden)new Inherits()).Hid(), new Outside(), new Outside().Extra(), ((IComparable)new Outside()).CompareTo(null));
+            ((IHidden)new Inherits()).Hid(), new Outside(), new Outside().Extra(), ((IComparable)new Outside()).CompareTo(null),
+            ((IBaseDim)new UsesDim()).Dim());
     }
 }
