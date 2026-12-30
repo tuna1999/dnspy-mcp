@@ -84,6 +84,8 @@ jobs:
 
       - name: Download dnSpy binaries (${{ matrix.arch }})
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
           $url = "https://api.github.com/repos/${{ env.DNSPY_REPO }}/releases/tags/${{ env.DNSPY_TAG }}"
