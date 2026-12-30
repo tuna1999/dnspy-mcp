@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using dnlib.DotNet;
+using dnlib.DotNet.Writer;
 using dnSpy.MCP.Core.Mcp;
 
 namespace dnSpy.MCP.Core.Tools {
@@ -72,6 +73,81 @@ namespace dnSpy.MCP.Core.Tools {
                 _ctx.Log.Error($"CloseAssembly failed: {assemblyName}: {ex.Message}");
                 return $"Error closing '{assemblyName}': {ex.Message}";
             }
+        }
+
+        [Description("Unload every assembly, plus dependencies loaded while decompiling, to free memory. In-memory renames and patches that were not written with save_assembly are lost.")]
+        public string CloseAllAssemblies() {
+            var removed = _ctx.AssemblyLoader.CloseAll();
+            _ctx.Log.Info($"Closed all assemblies ({removed} document(s))");
+            return $"Closed {removed} document(s).";
+        }
+
+        [Description("Write a loaded assembly, including in-memory renames and patches, to a new file. Never overwrites an existing file.")]
+        public string SaveAssembly(
+            [Description("Assembly simple name to save (case-insensitive)")] string assemblyName,
+            [Description("Absolute path of the new file")] string outputPath) {
+
+            if (string.IsNullOrWhiteSpace(assemblyName) || string.IsNullOrWhiteSpace(outputPath))
+                return "Error: assemblyName and outputPath are required.";
+            if (!Path.IsPathFullyQualified(outputPath))
+                return $"Error: outputPath must be absolute: {outputPath}";
+
+            var modules = _ctx.AssemblyLoader.GetDocuments().Select(d => d.Module)
+                .Where(m => string.Equals(m.Assembly?.Name?.String ?? m.Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (modules.Count == 0)
+                return $"No loaded assembly named '{assemblyName}'. Use list_loaded_assemblies to see what's loaded.";
+            if (modules.Count > 1)
+                return $"Error: {modules.Count} loaded assemblies are named '{assemblyName}'. Close the others first:\n  {string.Join("\n  ", modules.Select(m => m.Location))}";
+
+            var module = modules[0];
+            var note = "";
+            FileStream file;
+            try {
+                file = new FileStream(outputPath, FileMode.CreateNew, FileAccess.ReadWrite);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return $"Error: cannot create '{outputPath}': {ex.Message}";
+            }
+            try {
+                using (file) {
+                    try {
+                        Write(module, file, keepOldMaxStack: false);
+                    }
+                    catch (ModuleWriterException) {
+                        // Obfuscated methods often defeat the max-stack calculation. Their original
+                        // value is fine, and patched bodies carry their own.
+                        file.SetLength(0);
+                        Write(module, file, keepOldMaxStack: true);
+                        note = "\n  Note: some methods have unusual IL; their original MaxStack was kept.";
+                    }
+                }
+            }
+            catch (Exception ex) {
+                File.Delete(outputPath);
+                _ctx.Log.Error($"SaveAssembly failed: {outputPath}: {ex.Message}");
+                return $"Error saving '{assemblyName}': {ex.Message}";
+            }
+
+            if (module.IsStrongNameSigned)
+                note += "\n  Note: the strong-name signature is no longer valid; re-sign the file if something checks it.";
+            _ctx.Log.Info($"Saved assembly '{assemblyName}' to {outputPath}");
+            return $"Saved: {outputPath}{note}";
+        }
+
+        private static void Write(ModuleDef module, Stream output, bool keepOldMaxStack) {
+            // Mixed-mode files contain native code that only the native writer preserves.
+            var native = module is ModuleDefMD { IsILOnly: false } md ? new NativeModuleWriterOptions(md, optimizeImageSize: false) : null;
+            ModuleWriterOptionsBase options = native ?? (ModuleWriterOptionsBase)new ModuleWriterOptions(module);
+            // Same as dnSpy's own save: keep interface order, see https://github.com/dotnet/roslyn/issues/3905
+            options.MetadataOptions.Flags |= MetadataFlags.RoslynSortInterfaceImpl;
+            if (keepOldMaxStack)
+                options.MetadataOptions.Flags |= MetadataFlags.KeepOldMaxStack;
+
+            if (native is not null)
+                ((ModuleDefMD)module).NativeWrite(output, native);
+            else
+                module.Write(output, (ModuleWriterOptions)options);
         }
 
         [Description("List all binaries currently loaded in dnSpy. Shows filename, assembly name, MVID, type count, and file path.")]

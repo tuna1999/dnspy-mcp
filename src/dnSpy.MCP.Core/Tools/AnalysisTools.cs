@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using dnlib.DotNet;
 using dnlib.DotNet.Emit;
+using dnSpy.MCP.Core.Helpers;
 using dnSpy.MCP.Core.Mcp;
 
 namespace dnSpy.MCP.Core.Tools {
@@ -30,7 +31,7 @@ namespace dnSpy.MCP.Core.Tools {
             sb.AppendLine();
 
             foreach (var instr in method.Body.Instructions)
-                sb.AppendLine($"  IL_{instr.Offset:X4}: {instr.OpCode.Name} {FormatOperand(instr.Operand)}");
+                sb.AppendLine($"  IL_{instr.Offset:X4}: {instr.OpCode.Name} {IlBody.FormatOperand(instr.Operand)}");
 
             if (method.Body.ExceptionHandlers.Count > 0) {
                 sb.AppendLine();
@@ -135,22 +136,10 @@ namespace dnSpy.MCP.Core.Tools {
             sb.AppendLine();
 
             foreach (var instr in method.Body.Instructions)
-                sb.AppendLine($"  IL_{instr.Offset:X4}: {instr.OpCode.Name} {FormatOperand(instr.Operand)}");
+                sb.AppendLine($"  IL_{instr.Offset:X4}: {instr.OpCode.Name} {IlBody.FormatOperand(instr.Operand)}");
 
             return sb.ToString();
         }
 
-        private static string FormatOperand(object? operand) {
-            if (operand == null) return "";
-            if (operand is IMethod mr) return $"{mr.DeclaringType?.FullName}::{mr.Name}";
-            if (operand is IField fr) return $"{fr.DeclaringType?.FullName}::{fr.Name}";
-            if (operand is ITypeDefOrRef tdr) return tdr.FullName;
-            if (operand is string s) return $"\"{s}\"";
-            if (operand is Parameter p) return p.Name ?? $"param{p.Index}";
-            if (operand is Local l) return l.Type?.FullName ?? $"local{l.Index}";
-            if (operand is Instruction[] targets) return string.Join(", ", targets.Select(t => $"IL_{t.Offset:X4}"));
-            if (operand is Instruction target) return $"IL_{target.Offset:X4}";
-            return operand.ToString() ?? "";
-        }
     }
 }

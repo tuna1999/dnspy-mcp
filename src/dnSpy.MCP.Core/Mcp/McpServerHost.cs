@@ -62,11 +62,10 @@ namespace dnSpy.MCP.Core.Mcp
         private bool _originWildcard;
 
         /// <summary>
-        /// Exclusive lock held by destructive tools (update_method_body, rename_*).
-        /// dnlib ModuleDef metadata is not safe for concurrent writers, and MCP batches are
-        /// processed in parallel — mutations must serialize to avoid corrupted metadata.
+        /// MCP batches are processed in parallel and dnlib metadata is not safe to change while
+        /// anything else reads it, so every tool call enters this gate.
         /// </summary>
-        private static readonly SemaphoreSlim _mutationLock = new(1, 1);
+        private static readonly ToolGate _toolGate = new();
 
         public bool IsRunning => _running;
 
@@ -542,20 +541,16 @@ namespace dnSpy.MCP.Core.Mcp
                 timeoutCts = new CancellationTokenSource(timeout);
                 ToolCallScope.Set(timeoutCts.Token);
 
-                // Destructive tools (patch/rename) must run under the mutation lock so concurrent
-                // batch requests can't race on dnlib metadata. Read-only tools stay fully parallel.
-                if (tool.IsMutation)
-                    await _mutationLock.WaitAsync(timeout);
+                var lease = await _toolGate.EnterAsync(tool.Access, timeoutCts.Token);
 
                 // Release via a continuation attached to the invoke task itself, NOT an outer
                 // finally: WaitAsync(timeout) abandons the await, not the task. A timed-out
-                // mutation keeps running and must keep holding the lock until it actually
+                // call keeps running and must keep holding the gate until it actually
                 // finishes — releasing early would let the next mutation overlap it and race
-                // on shared dnlib metadata. ContinueWith observes t.Exception so a mutation that
+                // on shared dnlib metadata. ContinueWith observes t.Exception so a call that
                 // later faults doesn't raise UnobservedTaskException on the abandoned task.
                 var invokeTask = Task.Run(() => tool.Invoke(arguments));
-                if (tool.IsMutation)
-                    _ = invokeTask.ContinueWith(t => { _ = t.Exception; _mutationLock.Release(); });
+                _ = invokeTask.ContinueWith(t => { _ = t.Exception; lease.Dispose(); }, TaskScheduler.Default);
 
                 var result = await invokeTask.WaitAsync(timeout);
 
@@ -573,7 +568,8 @@ namespace dnSpy.MCP.Core.Mcp
                     ["content"] = content
                 });
             }
-            catch (TimeoutException)
+            catch (Exception ex) when (ex is TimeoutException
+                || (ex is OperationCanceledException && timeoutCts?.IsCancellationRequested == true))
             {
                 // WaitAsync runs its OWN timer; it can fire before timeoutCts's timer
                 // (observed on loaded CI runners). Cancel deterministically here — the

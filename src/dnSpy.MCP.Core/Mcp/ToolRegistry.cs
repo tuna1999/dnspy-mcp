@@ -58,9 +58,7 @@ namespace dnSpy.MCP.Core.Mcp {
                             Method = method,
                             Instance = instance,
                             Parameters = parameters,
-                            // Destructive tools mutate dnlib metadata in-process; they must serialize
-                            // (see McpServerHost._mutationLock) so parallel batch requests can't race.
-                            IsMutation = IsMutationTool(toolName),
+                            Access = GetAccess(toolName),
                         };
                     }
                 }
@@ -112,11 +110,8 @@ namespace dnSpy.MCP.Core.Mcp {
             /// </summary>
             public object? Instance { get; init; }
             public List<ToolParam> Parameters { get; init; } = new();
-            /// <summary>
-            /// True for destructive tools that mutate in-process metadata (patch/rename).
-            /// Such tools are serialized via McpServerHost._mutationLock to avoid races.
-            /// </summary>
-            public bool IsMutation { get; init; }
+            /// <summary>How calls to this tool may overlap with others; enforced by <see cref="ToolGate"/>.</summary>
+            public ToolAccess Access { get; init; }
 
             public string Invoke(JsonObject? arguments) {
                 var methodParams = Method.GetParameters();
@@ -280,27 +275,21 @@ namespace dnSpy.MCP.Core.Mcp {
         }
 
         /// <summary>
-        /// Tools whose side effects must be serialized: they mutate in-process dnlib metadata
-        /// (update/rename/patch) or drive the single shared debugger session (debug_). Both
-        /// hosts use this predicate so the same prefix list governs both transports.
-        /// Convention: any tool whose name starts with one of these prefixes is serialized
-        /// (Extension HTTP via McpServerHost._mutationLock, Headless via MutationGate filter).
+        /// Prefixes of tools that mutate, write out or unload in-process dnlib modules.
         /// </summary>
-        private static readonly string[] s_mutationPrefixes = { "update_", "rename_", "patch_", "debug_" };
+        private static readonly string[] s_exclusivePrefixes = { "update_", "rename_", "patch_", "close_", "save_" };
 
         /// <summary>
-        /// Destructive tools that mutate in-process dnlib metadata. Both hosts (Extension
-        /// HTTP via McpServerHost._mutationLock, Headless stdio via MutationGate filter) use
-        /// this predicate so the same prefix list governs both transports — change it once
-        /// and both sides follow.
-        /// Convention: any tool whose name starts with a mutation prefix is treated as destructive.
+        /// Access level by tool-name prefix. Both hosts (Extension HTTP, Headless stdio) pass it
+        /// to their <see cref="ToolGate"/>, so this is the single place that classifies tools:
+        /// a new tool that changes or unloads modules must use one of the exclusive prefixes.
         /// </summary>
-        public static bool IsMutationTool(string toolName) {
-            foreach (var prefix in s_mutationPrefixes) {
+        public static ToolAccess GetAccess(string toolName) {
+            foreach (var prefix in s_exclusivePrefixes) {
                 if (toolName.StartsWith(prefix, StringComparison.Ordinal))
-                    return true;
+                    return ToolAccess.Exclusive;
             }
-            return false;
+            return toolName.StartsWith("debug_", StringComparison.Ordinal) ? ToolAccess.Serialized : ToolAccess.Shared;
         }
 
         private static string MapType(Type t) {

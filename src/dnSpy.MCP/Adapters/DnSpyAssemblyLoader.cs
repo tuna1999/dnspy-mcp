@@ -57,6 +57,12 @@ internal sealed class DnSpyAssemblyLoader : IAssemblyLoader {
         return toRemove.Count;
     }
 
+    public int CloseAll() => _ui.Invoke(() => {
+        var count = _documentService.GetDocuments().Length;
+        _documentService.Clear();
+        return count;
+    });
+
     public IReadOnlyList<LoadedModule> GetDocuments() {
         return _documentService.GetDocuments()
             .Where(d => d.ModuleDef is not null)

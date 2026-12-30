@@ -24,6 +24,7 @@ public class ToolRegistryAndCancellationTests {
     private sealed class StubLoader : IAssemblyLoader {
         public LoadResult Load(string path) => new(false, "stub", null);
         public int Close(string assemblyName) => 0;
+        public int CloseAll() => 0;
         public IReadOnlyList<LoadedModule> GetDocuments() => Array.Empty<LoadedModule>();
     }
 

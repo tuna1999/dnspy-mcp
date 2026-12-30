@@ -15,6 +15,9 @@ public interface IAssemblyLoader {
     /// <summary>Remove by simple assembly name (case-insensitive). Returns count removed.</summary>
     int Close(string assemblyName);
 
+    /// <summary>Remove every document, including dependencies pulled in by resolution. Returns count removed.</summary>
+    int CloseAll();
+
     /// <summary>All currently loaded modules.</summary>
     IReadOnlyList<LoadedModule> GetDocuments();
 }

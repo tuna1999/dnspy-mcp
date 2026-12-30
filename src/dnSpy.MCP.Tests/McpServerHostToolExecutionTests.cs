@@ -22,8 +22,7 @@ namespace dnSpy.MCP.Tests;
 /// TCP transport (stub tool classes below), covering paths McpServerHostGateTests
 /// cannot reach with tools/list alone:
 ///   - Mutation serialization: two concurrent connections calling an update_-prefixed
-///     tool must not interleave (the host's _mutationLock, whose release-on-completion
-///     semantics differ from Headless's MutationGate).
+///     tool must not interleave (see ToolGate).
 ///   - Tool timeout: WaitAsync(timeout) must return -32603 AND actually cancel the
 ///     in-flight work via ToolCallScope (regression: dropping ToolCallScope.Set
 ///     reintroduces the abandoned-decompile CPU burn with all tests green).
@@ -35,6 +34,7 @@ public class McpServerHostToolExecutionTests {
     private sealed class StubLoader : IAssemblyLoader {
         public LoadResult Load(string path) => new(false, "stub", null);
         public int Close(string assemblyName) => 0;
+        public int CloseAll() => 0;
         public IReadOnlyList<LoadedModule> GetDocuments() => Array.Empty<LoadedModule>();
     }
     private sealed class StubDecompiler : ISourceDecompiler {
@@ -108,7 +108,7 @@ public class McpServerHostToolExecutionTests {
         var (host, port) = StartServer();
         try {
             // Two connections calling the update_-prefixed stub concurrently. The host's
-            // _mutationLock must serialize them: enter/exit pairs must not interleave.
+            // tool gate must serialize them: enter/exit pairs must not interleave.
             var t1 = Task.Run(() => SendAsync(port, ToolCallBody("update_slow_thing", "{\"ms\":400}")));
             var t2 = Task.Run(() => SendAsync(port, ToolCallBody("update_slow_thing", "{\"ms\":400}")));
             await Task.WhenAll(t1, t2);

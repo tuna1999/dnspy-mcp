@@ -194,7 +194,7 @@ namespace dnSpy.MCP {
                     uiScheduler,
                     new DnSpyLogSink(),
                     new DnSpyTreeRefreshNotifier(treeView, tabService, DocumentService, uiScheduler));
-                // Core assembly holds the 36 instance tools; the Extension assembly holds
+                // Core assembly holds the 39 instance tools; the Extension assembly holds
                 // Extension-only static tools (TreeViewTools: get_selected_node, refresh_u_i).
                 var registry = new ToolRegistry(ctx, typeof(McpContext).Assembly, typeof(TheExtension).Assembly);
                 var host = new McpServerHost(Settings!, registry);

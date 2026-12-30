@@ -13,8 +13,8 @@ namespace dnSpy.MCP.Headless.Adapters;
 /// </summary>
 public sealed class DnlibAssemblyLoader : IAssemblyLoader {
     // MCP SDK 1.4.0 dispatches messages on one stdio connection concurrently, so
-    // Load/Close/GetDocuments can interleave (the repo already serializes mutations
-    // for the same reason — see MutationLockFilter). A plain Dictionary is not safe
+    // Load/GetDocuments can interleave (Close/CloseAll run alone — see ToolGate, which
+    // also keeps readers out while modules are disposed). A plain Dictionary is not safe
     // for concurrent read-during-write; one lock covers all three operations.
     private readonly object _lock = new();
     private readonly Dictionary<string, LoadedModule> _byPath = new(StringComparer.OrdinalIgnoreCase);
@@ -105,6 +105,31 @@ public sealed class DnlibAssemblyLoader : IAssemblyLoader {
             }
         }
 
+        // Decompiling and searching pull dependencies into the resolver cache, which nothing
+        // else ever empties. Once no module is loaded, nothing needs them.
+        lock (_lock) {
+            if (_byPath.Count == 0)
+                ((AssemblyResolver)_moduleContext.AssemblyResolver).Clear();
+        }
+
+        return removed.Count;
+    }
+
+    public int CloseAll() {
+        List<LoadedModule> removed;
+        lock (_lock) {
+            removed = _byPath.Values.ToList();
+            _byPath.Clear();
+            // Disposes every cached module, dependencies included.
+            ((AssemblyResolver)_moduleContext.AssemblyResolver).Clear();
+        }
+        // Two files with the same assembly identity share one cache slot, so some loaded
+        // modules may not have been in the cache. Dispose is idempotent.
+        foreach (var loaded in removed)
+            loaded.Module.Dispose();
+
+        // The caller asked for memory back and an idle stdio server may not collect for hours.
+        GC.Collect();
         return removed.Count;
     }
 

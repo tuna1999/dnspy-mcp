@@ -32,6 +32,7 @@ public class HeadlessE2ETests {
         public Process Process { get; }
         private readonly Task _stderrDrain;
         private readonly System.Text.StringBuilder _stderrTail = new();
+        private readonly System.Collections.Generic.Dictionary<int, JsonNode> _early = new();
 
         public string StderrTail {
             get { lock (_stderrTail) return _stderrTail.ToString(); }
@@ -86,8 +87,18 @@ public class HeadlessE2ETests {
 
         /// <summary>Sends a request and returns the first response with matching id.</summary>
         public async Task<JsonNode> RequestAsync(int id, string method, string paramsJson, int timeoutMs = ResponseTimeoutMs) {
-            await Process.StandardInput.WriteLineAsync(
+            await SendAsync(id, method, paramsJson);
+            return await ReadResponseAsync(id, timeoutMs);
+        }
+
+        public Task SendAsync(int id, string method, string paramsJson) =>
+            Process.StandardInput.WriteLineAsync(
                 $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\",\"params\":{paramsJson}}}");
+
+        /// <summary>Responses to overlapping requests may arrive in any order.</summary>
+        public async Task<JsonNode> ReadResponseAsync(int id, int timeoutMs = ResponseTimeoutMs) {
+            if (_early.Remove(id, out var early))
+                return early;
             using var cts = new CancellationTokenSource(timeoutMs);
             while (true) {
                 var line = await Process.StandardOutput.ReadLineAsync().WaitAsync(cts.Token);
@@ -95,9 +106,11 @@ public class HeadlessE2ETests {
                     "server exited or timed out before responding; stderr tail:{0}",
                     Environment.NewLine + StderrTail);
                 var msg = JsonNode.Parse(line!)!;
-                if (msg["id"] is { } msgId && msgId.GetValue<int>() == id)
+                if (msg["id"] is not { } msgId)
+                    continue; // notification
+                if (msgId.GetValue<int>() == id)
                     return msg;
-                // skip notifications / interleaved responses
+                _early[msgId.GetValue<int>()] = msg;
             }
         }
 
@@ -139,16 +152,16 @@ public class HeadlessE2ETests {
             .Select(t => t!["name"]!.GetValue<string>())
             .ToArray();
 
-        // Core contributes exactly 36 tools; the 2 Extension-only UI tools
+        // Core contributes exactly 39 tools; the 2 Extension-only UI tools
         // (get_selected_node, refresh_u_i) are intentionally NOT in headless.
-        names.Should().HaveCount(36);
+        names.Should().HaveCount(39);
         names.Should().NotContain("get_selected_node", "UI tool must not exist in headless");
         foreach (var expected in new[] {
-            "load_assembly", "close_assembly", "list_loaded_assemblies",
+            "load_assembly", "close_assembly", "close_all_assemblies", "save_assembly", "list_loaded_assemblies",
             "decompile_method", "decompile_type", "decompile_assembly",
             "search_types", "search_methods", "grep",
             "get_method_il", "get_type_hierarchy", "get_xrefs_to",
-            "rename_class", "rename_method", "rename_namespace", "update_method_body"
+            "rename_class", "rename_method", "rename_namespace", "update_method_body", "patch_il"
         })
             names.Should().Contain(expected);
     }
@@ -249,6 +262,37 @@ public class HeadlessE2ETests {
         var list3 = await hp.RequestAsync(9, "tools/call",
             "{\"name\":\"list_loaded_assemblies\",\"arguments\":{}}");
         ToolText(list3).Should().Contain("SampleLibrary", "reloaded assembly must be listed again");
+    }
+
+    /// <summary>
+    /// Closing unmaps the file. When a search was still reading it, the whole server
+    /// died with an access violation, which no try/catch can stop.
+    /// </summary>
+    [Theory]
+    [InlineData("close_assembly", "{\"assemblyName\":\"Microsoft.CodeAnalysis.CSharp\"}")]
+    [InlineData("close_all_assemblies", "{}")]
+    public async Task Closing_during_a_search_does_not_kill_the_server(string closeTool, string closeArgs) {
+        var big = Path.Combine(AppContext.BaseDirectory, "Microsoft.CodeAnalysis.CSharp.dll").Replace("\\", "\\\\");
+        using var hp = new HeadlessProcess();
+        await InitializeAsync(hp);
+        await hp.NotifyAsync("notifications/initialized");
+
+        for (var i = 0; i < 5; i++) {
+            var id = 10 + i * 10;
+            var load = await hp.RequestAsync(id, "tools/call",
+                $"{{\"name\":\"load_assembly\",\"arguments\":{{\"path\":\"{big}\"}}}}");
+            ToolText(load).Should().Contain("Microsoft.CodeAnalysis.CSharp");
+
+            await hp.SendAsync(id + 1, "tools/call",
+                "{\"name\":\"search_strings\",\"arguments\":{\"pattern\":\"zzzz_none\"}}");
+            await Task.Delay(10 + i * 10);
+            await hp.SendAsync(id + 2, "tools/call", $"{{\"name\":\"{closeTool}\",\"arguments\":{closeArgs}}}");
+
+            var search = await hp.ReadResponseAsync(id + 1);
+            search["error"].Should().BeNull();
+            search["result"]!["isError"]?.GetValue<bool>().Should().NotBe(true);
+            ToolText(await hp.ReadResponseAsync(id + 2)).Should().Contain("1", "one assembly was loaded");
+        }
     }
 
     [Fact]

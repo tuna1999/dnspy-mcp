@@ -7,7 +7,7 @@ A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [dn
 
 ## Highlights
 
-- **55 MCP tools** — static analysis, IL patching, and integrated debugger control (36 tools in headless)
+- **58 MCP tools** — static analysis, IL patching, and integrated debugger control (39 tools in headless)
 - **Byte-identical decompiler output** — powered by the same `ICSharpCode.Decompiler` pipeline dnSpy.exe uses
 - **Two hosts, one core** — run as a dnSpy extension (HTTP) or a standalone headless exe (stdio); identical tools and output
 - **Zero-drag transport** — the extension uses a minimal `TcpListener`-based HTTP transport, avoiding version conflicts with dnSpy's runtime
@@ -26,14 +26,14 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 │   AI agent — HTTP POST (JSON-RPC 2.0)  │   │   AI agent — stdio (MCP SDK)        │
 └────────────┬───────────────────────────┘   └──────────────┬──────────────────────┘
              └──────────► dnSpy.MCP.Core ◄──────────────────┘
-                         (36 tools + decompiler bridge,
+                         (39 tools + decompiler bridge,
                           output identical to dnSpy.exe)
 ```
 
 - **Extension** — runs inside dnSpy with full UI integration (tree view, tabs, Output pane). Started manually from the **MCP Server** menu so WPF is fully initialized before any tool call touches the UI thread.
 - **Headless** — standalone stdio MCP server for batch analysis: same tools, same decompiled output, no UI, no dnSpy install required at analysis time (only the vendored decompiler DLLs in `deps/`).
 
-## Tools (55 total · 36 in headless)
+## Tools (58 total · 39 in headless)
 
 ### Decompiler
 | Tool | Description |
@@ -59,6 +59,7 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 | `get_method_body` | IL bytes with MaxStack/InitLocals info |
 | `get_il_opcodes_formatted` | Formatted IL opcodes with offsets and line indices |
 | `update_method_body` | Patch a method body using C# statements (dry-run supported) |
+| `patch_il` | Replace, insert or nop single IL instructions; refuses patches that break the method. For obfuscated code (dry-run supported) |
 
 ### Cross-References
 | Tool | Description |
@@ -71,6 +72,8 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 |------|-------------|
 | `load_assembly` | Load a .NET DLL/EXE into dnSpy by absolute path |
 | `close_assembly` | Unload an assembly by simple name (case-insensitive) |
+| `close_all_assemblies` | Unload everything to free memory |
+| `save_assembly` | Write an assembly, including renames and patches, to a new file |
 | `list_loaded_assemblies` | List all loaded binaries: name, MVID, type count, path |
 | `assembly_overview` | Module info, version, entry point, type count, references |
 | `assembly_list_namespaces` | All namespaces in the loaded assembly |
@@ -160,7 +163,7 @@ Unavailable/optimized-out values retain provider errors rather than fake nulls.
 
 - **Multiple assemblies?** Call `list_loaded_assemblies` first; search tools accept an optional `assembly` parameter to scope results.
 - **Method identifiers** — all method-accepting tools resolve hex tokens, plain tokens, full names, then short names via one shared resolver. Prefer full names (`Namespace.Class::Method`) to avoid ambiguity.
-- **Mutating tools** (`rename_*`, `update_method_body`) are dry-run by default — pass `dryRun: false` to apply.
+- **Mutating tools** (`rename_*`, `update_method_body`, `patch_il`) are dry-run by default — pass `dryRun: false` to apply, then `save_assembly` to write the result to a new file.
 
 ## Getting Started
 
@@ -260,7 +263,7 @@ Do not copy the whole `build/Extensions` folder recursively into dnSpy (avoid ne
 ```
 dnspy_mcp/
 ├── src/
-│   ├── dnSpy.MCP.Core/        # Shared library: 36 tools, McpContext, decompiler bridge
+│   ├── dnSpy.MCP.Core/        # Shared library: 39 tools, McpContext, decompiler bridge
 │   │   ├── Abstractions/      # IAssemblyLoader, ISourceDecompiler, IUIThreadScheduler,
 │   │   │                      # ILogSink, ITreeRefreshNotifier
 │   │   ├── Adapters/          # DnSpyDecompilerSourceProvider (shared by both hosts)
@@ -275,7 +278,7 @@ dnspy_mcp/
 │   │   ├── Program.cs         # Host + fail-fast startup + stdio server
 │   │   ├── CliOptions.cs      # --load (globs) / --config / --help
 │   │   └── Adapters/          # dnlib loader, reflection decompiler loader,
-│   │                          # stderr log sink, mutation-lock filter
+│   │                          # stderr log sink
 │   └── dnSpy.MCP.Tests/       # Unit + headless E2E tests (spawn real server process)
 │       └── TestData/SampleLibrary/  # E2E fixture assembly
 ├── deps/                      # Vendored dnSpy DLLs (sync via scripts/sync-deps.ps1)
@@ -285,7 +288,7 @@ dnspy_mcp/
 
 ## Headless Mode
 
-For batch analysis without dnSpy running: same 36 tools, decompiler output byte-identical to dnSpy.exe, stdio transport (Claude Desktop / Cursor / VS Code can auto-spawn it).
+For batch analysis without dnSpy running: same 39 tools, decompiler output byte-identical to dnSpy.exe, stdio transport (Claude Desktop / Cursor / VS Code can auto-spawn it).
 
 ```powershell
 # Build & publish
@@ -301,7 +304,7 @@ dotnet publish\headless\dnspy-mcp-headless.dll --load "path\to\*.dll"
 - `--load, -l <path>` — pre-load assemblies (repeatable, supports `*`/`?` globs)
 - `--config, -c <json>` — reserved, currently unused
 - Logging goes to **stderr only** (stdout carries the MCP JSON-RPC frames)
-- Parallel mutation calls (`rename_*`, `update_method_body`) are serialized via a shared lock, mirroring the Extension transport
+- Calls that change, save or close assemblies wait for running calls and then run alone, as in the Extension transport
 
 Client config (stdio):
 
@@ -338,8 +341,8 @@ Defaults live in `src/dnSpy.MCP/Settings/McpSettings.cs` and are editable in dnS
 
 - **Loopback by default** — the server binds `127.0.0.1`; binding `0.0.0.0` exposes it to the network, so pair it with `RequireAuth`.
 - **Auth fail-closed** — if `RequireAuth` is on but the token is empty, the server refuses to start. Tokens are compared in constant time (`CryptographicOperations.FixedTimeEquals`).
-- **Mutation serialization** — destructive tools (`rename_*`, `update_method_body`) run under an exclusive lock so parallel batch requests can't race on dnlib metadata.
-- **Roslyn sandbox** — IL patch compilation references only 5 core BCL assemblies plus the target assembly.
+- **Exclusive mutations** — tools that change, save or close assemblies (`rename_*`, `update_method_body`, `patch_il`, `save_assembly`, `close_*`) never overlap with any other analysis call.
+- **Patches are compiled, not run** — `update_method_body` compiles against the target and the assemblies it references; the code only runs when you run the saved file.
 - **Cancellation** — per-tool timeouts cancel the actual decompilation work, not just the HTTP response.
 
 ## Logging
@@ -418,7 +421,7 @@ claude mcp remove dnspy  # remove a server
 
 1. Start dnSpy and open an assembly
 2. Menu → **MCP Server** → **Start**
-3. Check `GET http://127.0.0.1:5150/health` returns status and tool count, or list tools from your agent — you should see 38 MCP tools (`decompile_method`, `search_types`, `grep`, `get_xrefs_to`, `assembly_overview`, …)
+3. Check `GET http://127.0.0.1:5150/health` returns status and tool count, or list tools from your agent — you should see 58 MCP tools (`decompile_method`, `search_types`, `grep`, `get_xrefs_to`, `assembly_overview`, …)
 
 If the agent does not auto-discover the tools, tell it: "Use the dnSpy MCP server at `http://127.0.0.1:5150/` to access decompilation and analysis tools."
 

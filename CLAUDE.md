@@ -79,7 +79,7 @@ dnspy_mcp/
 │   │   │   └── MethodResolver.cs    # ctor(IAssemblyLoader) — host-agnostic
 │   │   ├── Settings/
 │   │   │   └── McpSettings.cs       # POCO base (ViewModelBase)
-│   │   └── Tools/                   # 13 instance tool classes, 36 tools
+│   │   └── Tools/                   # 13 instance tool classes, 39 tools
 │   │       ├── DecompilerTools.cs
 │   │       ├── AssemblyTools.cs
 │   │       ├── SearchTools.cs
@@ -208,7 +208,7 @@ Do NOT duplicate this logic — call `_ctx.Resolver.ResolveMethodFlexible()`.
 dnSpy can open multiple binaries simultaneously. To avoid ambiguous results:
 
 - **`load_assembly`** — load a DLL/EXE into dnSpy programmatically (no manual UI step).
-- **`close_assembly`** — unload an assembly by name.
+- **`close_assembly`** — unload an assembly by name; **`close_all_assemblies`** unloads everything to free memory.
 - **`list_loaded_assemblies`** — always call first to know which binaries are loaded.
 - **`assembly` parameter** — search tools (`search_types`, `search_methods`, `search_strings`, `grep`, `search_constants`, `get_xrefs_to`) accept an optional `assembly` parameter to scope results to a specific binary. When omitted, all loaded assemblies are searched.
 - **Resolve tools** (`decompile_*`, `get_type_members`, `get_fields`, `get_properties`, `get_attributes`, `get_enum_values`) resolve by name across all assemblies — use `list_loaded_assemblies` first to verify context if multiple binaries are loaded.
@@ -231,10 +231,11 @@ POST /  [{"method":"tools/call","params":{"name":"load_assembly","arguments":{"p
 - **Concurrency limit**: `SemaphoreSlim(4)` — max 4 simultaneous requests
 - **`volatile _running`**: thread-safe flag, set after listener starts
 - **Auth fail-closed**: if `RequireAuth=true` but `ApiToken` is empty, the server refuses to start (`InvalidOperationException`). Auth config is snapshotted at `StartAsync` so in-flight settings edits can't race the comparison. Token compared with `CryptographicOperations.FixedTimeEquals` (constant-time, no timing leak).
-- **Mutation serialization**: destructive tools (`update_method_body`, `rename_*`) run under an exclusive `_mutationLock` so parallel batch requests can't race on dnlib metadata. Tool mutated-ness is detected by name prefix in `ToolRegistry.IsMutationTool`.
+- **Tool gate**: `ToolGate` is a read/write lock used by both transports. Tools that change, save or close assemblies run alone: closing unmaps the file, and a tool still reading it would crash the process with an access violation. Access is derived from the name prefix in `ToolRegistry.GetAccess`, so a new tool of this kind must use one of those prefixes.
 - **Non-blocking shutdown**: `Stop()` fire-and-forgets a short (3s) graceful drain so it never freezes the dnSpy UI thread.
-- **Roslyn sandbox**: `BuildRoslynReferences()` loads only 5 core BCL assemblies (not full TPA). The target assembly is added as a `MetadataReference` so patch bodies can call its members — see the trust-boundary comment in `CompilePatch`.
-- **Compilation timeout**: 10 seconds max via `Task.Run().WaitAsync()`
+- **Patch references**: `PatchReferences` compiles patches against the target's own references plus a temporary copy of the target with all members public and invalid names replaced by tokens (`M_06000001`). `PatchCompiler` maps the result back to the live members. Patch code is never executed here.
+- **IL check**: `IlBody.Check` verifies stack depth and control flow before a patch is applied; it does not verify types.
+- **Compilation timeout**: 10 seconds max, via a cancellation token
 - **Tool execution timeout**: configurable via `ToolTimeoutSeconds` (default 30s). On timeout the in-flight work is **cancelled** (not just abandoned): `McpServerHost` opens a `ToolCallScope` (AsyncLocal) that `DnSpyDecompilerSourceProvider` forwards into dnSpy's `DecompilationContext.CancellationToken` — slow obfuscated-method decompiles stop burning CPU once the client gets the timeout error.
 
 ### WPF Thread Safety
@@ -271,7 +272,7 @@ AI agent POST http://127.0.0.1:5150/  (JSON-RPC 2.0 batch)
               → delegates to dnSpy.Contracts.Decompiler.IDecompiler (output identical to dnSpy.exe)
 ```
 
-## Available MCP Tools (55)
+## Available MCP Tools (58)
 
 ### Decompiler
 
@@ -300,6 +301,7 @@ AI agent POST http://127.0.0.1:5150/  (JSON-RPC 2.0 batch)
 | `get_type_hierarchy` | Inheritance chain, interfaces, member counts |
 | `get_method_body` | IL bytes with MaxStack/InitLocals info |
 | `update_method_body` | Patch method IL using C# statements (dry-run by default, optional `assemblyName` scope, `IlPatchTools`) |
+| `patch_il` | Replace, insert or nop IL instructions by offset (dry-run by default, `IlPatchTools`) |
 
 ### Cross-References
 
@@ -314,6 +316,8 @@ AI agent POST http://127.0.0.1:5150/  (JSON-RPC 2.0 batch)
 |------|-------------|
 | `load_assembly` | Load a DLL/EXE into dnSpy by absolute path |
 | `close_assembly` | Unload an assembly by name |
+| `close_all_assemblies` | Unload every assembly to free memory |
+| `save_assembly` | Write an assembly with its in-memory changes to a new file |
 | `list_loaded_assemblies` | List all binaries loaded in dnSpy |
 | `assembly_overview` | Module/assembly summary, type counts |
 | `assembly_list_namespaces` | All namespaces in loaded assembly |

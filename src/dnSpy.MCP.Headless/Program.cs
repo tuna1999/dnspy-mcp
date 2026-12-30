@@ -77,13 +77,12 @@ builder.Services.AddSingleton(ctx);
 
 var mcpBuilder = builder.Services.AddMcpServer().WithStdioServerTransport();
 
-// Serialize destructive tool calls (rename_*, update_*, patch_*) so parallel batch
-// requests can't race on shared ModuleDef metadata. Mirrors McpServerHost._mutationLock
-// in the Extension HTTP transport — both share ToolRegistry.IsMutationTool so the
-// prefix list is the single source of truth.
-var mutationLock = MutationLockFilter.CreateLock();
+// The SDK dispatches calls from one stdio connection concurrently, so every call goes
+// through the gate: tools that change or unload modules run alone, readers in parallel.
+// Same gate and same classification (ToolRegistry.GetAccess) as McpServerHost.
+var toolGate = new ToolGate();
 var filters = new ModelContextProtocol.Server.McpServerFilters();
-// Argument normalization runs before the mutation gate so rewritten keys reach
+// Argument normalization runs before the tool gate so rewritten keys reach
 // the tool regardless of pipeline order.
 filters.Request.CallToolFilters.Add((next) => (request, ct) => {
     var normalized = ArgumentNameNormalizer.Normalize(
@@ -92,7 +91,8 @@ filters.Request.CallToolFilters.Add((next) => (request, ct) => {
         request.Params!.Arguments = normalized;
     return next(request, ct);
 });
-filters.Request.CallToolFilters.Add(MutationLockFilter.Build(mutationLock));
+filters.Request.CallToolFilters.Add(next => (request, ct) =>
+    toolGate.RunAsync(request.Params?.Name ?? "", () => next(request, ct), ct));
 builder.Services.Configure<ModelContextProtocol.Server.McpServerOptions>(o => o.Filters = filters);
 
 // Rewrite the published input schemas so CLIENT-SIDE validators (which check

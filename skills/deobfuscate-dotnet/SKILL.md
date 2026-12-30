@@ -5,7 +5,7 @@ description: Deobfuscate .NET binaries loaded in dnSpy via MCP tools. Use this s
 
 ## Deobfuscate .NET Binary
 
-You have 38 MCP tools for interacting with dnSpy. Your job is to make obfuscated .NET code readable and, when requested, patch it in-place. You decide which tools to use and in what order based on what you discover — there is no fixed pipeline.
+You have a set of MCP tools for interacting with dnSpy. Your job is to make obfuscated .NET code readable and, when requested, patch it in-place. You decide which tools to use and in what order based on what you discover — there is no fixed pipeline.
 
 ### Mental Model
 
@@ -89,7 +89,7 @@ The goal: remove fake branches and dead code to reveal the real logic.
 This is the hardest type. Your approach:
 1. `get_method_il` to see the raw IL — identify the real blocks vs junk blocks
 2. `decompile_method` to see what dnSpy already simplifies — sometimes the decompiler handles it
-3. If still obfuscated, use `update_method_body` to write a clean C# version of what the method actually does
+3. If still obfuscated, use `patch_il` to nop junk or redirect a branch, or `update_method_body` to write a clean C# version of what the method actually does
 4. Verify with `decompile_method` after patching
 
 Be cautious: control flow transformations can be subtle. If you're unsure what a method does, trace its callees to understand intent before rewriting.
@@ -119,7 +119,10 @@ The goal: disable checks that prevent analysis.
 - **Always use `dry_run=true`** on the first attempt — it shows the compiled IL without applying
 - **Verify** by `decompile_method` again after patching
 - **One method at a time** — don't batch patches until you're confident
-- If Roslyn compilation fails, try simplifying the C# — avoid complex expressions, use temporary variables
+- If Roslyn compilation fails, try simplifying the C# — avoid lambdas and complex expressions, use temporary variables
+- Members with names that are not valid C# are written by token: `T_02000005`, `M_0600000A`, `F_04000003`
+- For small changes, or when C# cannot express the code, use `patch_il` with the offsets from `get_method_il`; it refuses patches that break the method
+- Patches live in memory only; `save_assembly` writes them to a new file
 
 ### Tool Quick Reference
 
@@ -135,7 +138,9 @@ The goal: disable checks that prevent analysis.
 | Find methods | `search_methods` | `get_method_signatures` |
 | Find constants/keys | `search_constants` | `get_fields` |
 | Rename | `rename_method` / `rename_class` / `rename_namespace` | `refresh_ui` |
-| Patch IL | `update_method_body` (dry_run first) | `decompile_method` to verify |
+| Patch with C# | `update_method_body` (dry_run first) | `decompile_method` to verify |
+| Patch single instructions | `get_method_il` | `patch_il` (dry_run first) |
+| Keep the changes | `save_assembly` | run the saved file |
 | After changes | `refresh_ui` | verify in dnSpy UI |
 
 ### Workflow Tips

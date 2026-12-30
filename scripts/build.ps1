@@ -172,7 +172,7 @@ if ($Deploy) {
      Copy-Item "$BinDir\dnSpy.MCP.x.dll" $DeployDir -Force
      Copy-Item "$BinDir\dnSpy.MCP.x.pdb" $DeployDir -Force -ErrorAction SilentlyContinue
      Copy-Item "$BinDir\dnSpy.MCP.x.deps.json" $DeployDir -Force -ErrorAction SilentlyContinue
-    # Core.dll is a hard runtime dependency of dnSpy.MCP.x.dll (36 tools, McpContext,
+    # Core.dll is a hard runtime dependency of dnSpy.MCP.x.dll (39 tools, McpContext,
     # McpLogger, ToolRegistry, McpSettings). Without it dnSpy fails to compose the
     # extension entirely (issue #2).
     Copy-Item "$BinDir\dnSpy.MCP.Core.dll" $DeployDir -Force

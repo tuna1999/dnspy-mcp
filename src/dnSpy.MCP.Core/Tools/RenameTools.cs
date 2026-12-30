@@ -158,7 +158,7 @@ namespace dnSpy.MCP.Core.Tools {
 
             _ctx.TreeRefresh.RefreshAll();
 
-            return " (changes applied in-memory. Use dnSpy's File > Save Module to persist to disk.)";
+            return " (changes applied in-memory. Use save_assembly, or dnSpy's File > Save Module, to persist to disk.)";
         }
     }
 }
