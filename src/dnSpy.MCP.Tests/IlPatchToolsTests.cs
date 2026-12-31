@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 using dnlib.DotNet;
@@ -239,6 +242,34 @@ public sealed class IlPatchToolsTests : IDisposable {
 
         method.Body.Should().BeSameAs(before);
         before.Instructions.Should().Contain(i => i.OpCode.Name == "ldc.i4.1");
+    }
+
+    /// <summary>Obfuscated code looks up methods and strings by number, which nothing updates on save.</summary>
+    [Fact]
+    public void Saving_keeps_metadata_tokens_and_string_offsets() {
+        Load(Sample);
+        Patch("PatchNS.Plain::Answer", "Console.Write(\"brand new\"); return System.Linq.Enumerable.Sum(new[] { 40, 2 });");
+        var saved = SaveAndRun();
+        Call(saved.GetType("PatchNS.Plain")!, "Answer", null).Should().Be(42);
+
+        using var original = ModuleDefMD.Load(Sample);
+        var methods = original.GetTypes().SelectMany(t => t.Methods).ToList();
+        methods.Should().NotBeEmpty();
+        foreach (var method in methods) {
+            var found = saved.ManifestModule.ResolveMethod(method.MDToken.ToInt32())!;
+            $"{found.DeclaringType!.MetadataToken:X8} {found.Name}".Should().Be($"{method.DeclaringType.MDToken.Raw:X8} {method.Name}");
+        }
+
+        using var pe = new PEReader(File.OpenRead(Sample));
+        var metadata = pe.GetMetadataReader();
+        var strings = 0;
+        for (var handle = metadata.GetNextHandle(MetadataTokens.UserStringHandle(0)); !handle.IsNil; handle = metadata.GetNextHandle(handle)) {
+            var text = metadata.GetUserString(handle);
+            if (text.Length == 0) continue; // heap padding
+            saved.ManifestModule.ResolveString(0x70000000 | MetadataTokens.GetHeapOffset(handle)).Should().Be(text);
+            strings++;
+        }
+        strings.Should().BePositive();
     }
 
     [Fact]

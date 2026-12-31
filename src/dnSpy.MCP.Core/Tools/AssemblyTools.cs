@@ -141,6 +141,8 @@ namespace dnSpy.MCP.Core.Tools {
             ModuleWriterOptionsBase options = native ?? (ModuleWriterOptionsBase)new ModuleWriterOptions(module);
             // Same as dnSpy's own save: keep interface order, see https://github.com/dotnet/roslyn/issues/3905
             options.MetadataOptions.Flags |= MetadataFlags.RoslynSortInterfaceImpl;
+            // Obfuscated code looks up members and strings by token, which the writer cannot update.
+            options.MetadataOptions.Flags |= MetadataFlags.PreserveAll;
             if (keepOldMaxStack)
                 options.MetadataOptions.Flags |= MetadataFlags.KeepOldMaxStack;
 

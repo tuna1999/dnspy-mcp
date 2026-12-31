@@ -73,7 +73,7 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 | `load_assembly` | Load a .NET DLL/EXE into dnSpy by absolute path |
 | `close_assembly` | Unload an assembly by simple name (case-insensitive) |
 | `close_all_assemblies` | Unload everything to free memory |
-| `save_assembly` | Write an assembly, including renames and patches, to a new file |
+| `save_assembly` | Write an assembly, including renames and patches, to a new file. Keeps metadata tokens and heap offsets, and the original MaxStack where it can't be recalculated |
 | `list_loaded_assemblies` | List all loaded binaries: name, MVID, type count, path |
 | `assembly_overview` | Module info, version, entry point, type count, references |
 | `assembly_list_namespaces` | All namespaces in the loaded assembly |
