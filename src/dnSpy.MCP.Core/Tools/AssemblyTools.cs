@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using dnlib.DotNet;
+using dnlib.DotNet.MD;
 using dnlib.DotNet.Writer;
+using dnlib.PE;
 using dnSpy.MCP.Core.Mcp;
 
 namespace dnSpy.MCP.Core.Tools {
@@ -129,6 +131,8 @@ namespace dnSpy.MCP.Core.Tools {
                 return $"Error saving '{assemblyName}': {ex.Message}";
             }
 
+            if (ReadyToRunFlags(module) is not null)
+                note += "\n  Note: the precompiled (ReadyToRun) code was removed, because .NET would run it instead of patched IL. The file may start slower.";
             if (module.IsStrongNameSigned)
                 note += "\n  Note: the strong-name signature is no longer valid; re-sign the file if something checks it.";
             _ctx.Log.Info($"Saved assembly '{assemblyName}' to {outputPath}");
@@ -136,9 +140,12 @@ namespace dnSpy.MCP.Core.Tools {
         }
 
         private static void Write(ModuleDef module, Stream output, bool keepOldMaxStack) {
+            var readyToRun = ReadyToRunFlags(module);
             // Mixed-mode files contain native code that only the native writer preserves.
-            var native = module is ModuleDefMD { IsILOnly: false } md ? new NativeModuleWriterOptions(md, optimizeImageSize: false) : null;
+            var native = readyToRun is null && module is ModuleDefMD { IsILOnly: false } md ? new NativeModuleWriterOptions(md, optimizeImageSize: false) : null;
             ModuleWriterOptionsBase options = native ?? (ModuleWriterOptionsBase)new ModuleWriterOptions(module);
+            if (readyToRun is { } flags)
+                MakeILOnly(options, module, flags);
             // Same as dnSpy's own save: keep interface order, see https://github.com/dotnet/roslyn/issues/3905
             options.MetadataOptions.Flags |= MetadataFlags.RoslynSortInterfaceImpl;
             // Obfuscated code looks up members and strings by token, which the writer cannot update.
@@ -150,6 +157,44 @@ namespace dnSpy.MCP.Core.Tools {
                 ((ModuleDefMD)module).NativeWrite(output, native);
             else
                 module.Write(output, (ModuleWriterOptions)options);
+        }
+
+        /// <summary>
+        /// READYTORUN_FLAG_* of a file with precompiled code next to its IL, otherwise null.
+        /// See https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/readytorun-format.md
+        /// </summary>
+        private static uint? ReadyToRunFlags(ModuleDef module) {
+            if (module is not ModuleDefMD md)
+                return null;
+            var header = md.Metadata.ImageCor20Header.ManagedNativeHeader;
+            if (header.VirtualAddress == 0 || header.Size < 12)
+                return null;
+            var reader = md.Metadata.PEImage.CreateReader(header.VirtualAddress);
+            if (!reader.CanRead(12U) || reader.ReadUInt32() != 0x00525452) // "RTR"
+                return null;
+            reader.ReadUInt32(); // version
+            return reader.ReadUInt32();
+        }
+
+        /// <summary>Undoes what the ReadyToRun compiler changed in the headers.</summary>
+        private static void MakeILOnly(ModuleWriterOptionsBase options, ModuleDef module, uint readyToRunFlags) {
+            options.Cor20HeaderOptions.Flags = (module.Cor20HeaderFlags & ~ComImageFlags.ILLibrary) | ComImageFlags.ILOnly;
+
+            const uint platformNeutralSource = 1;
+            var pe = options.PEHeadersOptions;
+            if ((readyToRunFlags & platformNeutralSource) != 0) {
+                pe.Machine = Machine.I386; // AnyCPU
+                pe.ImageBase = null; // the 64-bit one does not fit
+            }
+            // Files for Linux and macOS have an OS-specific value that is only valid with precompiled code.
+            else if (module.Machine.IsAMD64())
+                pe.Machine = Machine.AMD64;
+            else if (module.Machine.IsARM64())
+                pe.Machine = Machine.ARM64;
+            else if (module.Machine.IsARMNT())
+                pe.Machine = Machine.ARMNT;
+            else if (module.Machine.IsI386())
+                pe.Machine = Machine.I386;
         }
 
         [Description("List all binaries currently loaded in dnSpy. Shows filename, assembly name, MVID, type count, and file path.")]

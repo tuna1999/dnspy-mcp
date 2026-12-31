@@ -17,6 +17,9 @@ namespace dnSpy.MCP.Core.Tools {
                 if (!string.Equals(loaded.AssemblyName ?? loaded.Name, assembly, StringComparison.OrdinalIgnoreCase))
                     continue;
                 foreach (var type in loaded.Module.GetTypes()) {
+                    // Nested types have an empty namespace too, but belong to their declaring type.
+                    if (@namespace.Length == 0 && type.IsNested)
+                        continue;
                     if (string.Equals(type.Namespace, @namespace, StringComparison.Ordinal)
                         && string.Equals(type.Name.String, className, StringComparison.Ordinal))
                         return type;
@@ -24,6 +27,9 @@ namespace dnSpy.MCP.Core.Tools {
             }
             return null;
         }
+
+        private static string FullName(string @namespace, string className) =>
+            @namespace.Length == 0 ? className : $"{@namespace}.{className}";
 
         [Description("Renames a namespace across matching types in an assembly. Use dryRun=true (default) to preview changes without modifying metadata.")]
         public string RenameNamespace(
@@ -77,12 +83,12 @@ namespace dnSpy.MCP.Core.Tools {
         [Description("Renames one class (type) in an assembly+namespace. Use dryRun=true (default) to preview first.")]
         public string RenameClass(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
-            [Description("Namespace containing the class")] string @namespace,
+            [Description("Namespace containing the class; empty string if it has none")] string @namespace,
             [Description("Current class name (without namespace)")] string oldClassName,
             [Description("New class name") ] string newClassName,
             [Description("Preview only, do not modify metadata")] bool dryRun = true) {
 
-            if (string.IsNullOrWhiteSpace(assembly) || string.IsNullOrWhiteSpace(@namespace) || string.IsNullOrWhiteSpace(oldClassName) || string.IsNullOrWhiteSpace(newClassName))
+            if (string.IsNullOrWhiteSpace(assembly) || @namespace is null || string.IsNullOrWhiteSpace(oldClassName) || string.IsNullOrWhiteSpace(newClassName))
                 return "Error: assembly, namespace, oldClassName, newClassName are required.";
 
             if (_ctx.AssemblyLoader.GetDocuments().Count == 0)
@@ -91,10 +97,10 @@ namespace dnSpy.MCP.Core.Tools {
             var target = FindType(assembly, @namespace, oldClassName);
 
             if (target == null)
-                return $"Class '{@namespace}.{oldClassName}' not found in assembly '{assembly}'.";
+                return $"Class '{FullName(@namespace, oldClassName)}' not found in assembly '{assembly}'.";
 
             var oldFullName = target.FullName;
-            var newFullName = $"{@namespace}.{newClassName}";
+            var newFullName = FullName(@namespace, newClassName);
             if (dryRun)
                 return $"[DRY RUN] Class rename plan: {oldFullName} => {newFullName}";
 
@@ -106,14 +112,14 @@ namespace dnSpy.MCP.Core.Tools {
         [Description("Renames methods in a class by exact or partial match, together with the overrides and interface methods that must keep the same name. Refused if one of those is in another assembly. Use dryRun=true (default) to preview first.")]
         public string RenameMethod(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
-            [Description("Namespace containing the class")] string @namespace,
+            [Description("Namespace containing the class; empty string if it has none")] string @namespace,
             [Description("Class name (without namespace)")] string className,
             [Description("Method name or substring to match")] string methodName,
             [Description("New method name") ] string newName,
             [Description("If true, match methodName by substring; otherwise exact match") ] bool partialMatch = false,
             [Description("Preview only, do not modify metadata")] bool dryRun = true) {
 
-            if (string.IsNullOrWhiteSpace(assembly) || string.IsNullOrWhiteSpace(@namespace) || string.IsNullOrWhiteSpace(className) || string.IsNullOrWhiteSpace(methodName) || string.IsNullOrWhiteSpace(newName))
+            if (string.IsNullOrWhiteSpace(assembly) || @namespace is null || string.IsNullOrWhiteSpace(className) || string.IsNullOrWhiteSpace(methodName) || string.IsNullOrWhiteSpace(newName))
                 return "Error: assembly, namespace, className, methodName, newName are required.";
 
             if (_ctx.AssemblyLoader.GetDocuments().Count == 0)
@@ -122,7 +128,7 @@ namespace dnSpy.MCP.Core.Tools {
             var targetType = FindType(assembly, @namespace, className);
 
             if (targetType == null)
-                return $"Class '{@namespace}.{className}' not found in assembly '{assembly}'.";
+                return $"Class '{FullName(@namespace, className)}' not found in assembly '{assembly}'.";
 
             var matches = new HashSet<MethodDef>();
 

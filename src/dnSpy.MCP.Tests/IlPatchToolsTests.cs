@@ -272,6 +272,49 @@ public sealed class IlPatchToolsTests : IDisposable {
         strings.Should().BePositive();
     }
 
+    /// <summary>.NET runs the precompiled code in these files, so a patch only works if saving drops it.</summary>
+    [Fact]
+    public void Patches_to_ReadyToRun_assemblies_run_after_saving() {
+        // The runtime's own libraries are ReadyToRun.
+        var source = typeof(System.Web.HttpUtility).Assembly.Location;
+        using (var pe = new PEReader(File.OpenRead(source)))
+            pe.PEHeaders.CorHeader!.ManagedNativeHeaderDirectory.Size.Should().BePositive("the test needs a ReadyToRun file");
+        Load(source);
+        Patch("System.Web.HttpUtility::UrlPathEncode", "return \"patched\";");
+
+        var path = Path.Combine(_dir, "r2r.dll");
+        _assemblies.SaveAssembly("System.Web.HttpUtility", path).Should().StartWith("Saved").And.Contain("ReadyToRun");
+
+        using (var pe = new PEReader(File.OpenRead(path))) {
+            pe.PEHeaders.CorHeader!.ManagedNativeHeaderDirectory.Size.Should().Be(0);
+            pe.PEHeaders.CorHeader.Flags.Should().HaveFlag(CorFlags.ILOnly).And.NotHaveFlag(CorFlags.ILLibrary);
+            pe.PEHeaders.CoffHeader.Machine.Should().Be(System.Reflection.PortableExecutable.Machine.I386, "it was AnyCPU before precompiling");
+            pe.PEHeaders.PEHeader!.Magic.Should().Be(PEMagic.PE32);
+        }
+        var saved = new AssemblyLoadContext("r2r").LoadFromStream(new MemoryStream(File.ReadAllBytes(path)));
+        Call(saved.GetType("System.Web.HttpUtility")!, "UrlPathEncode", null, "a b").Should().Be("patched");
+    }
+
+    [Fact]
+    public void Classes_without_a_namespace_can_be_renamed() {
+        var module = Load(Sample);
+        var plain = module.Find("PatchNS.Plain", false);
+        plain.Namespace = "";
+        // Nested types have no namespace either, and this one is found first.
+        var nested = new TypeDefUser("", "Plain");
+        module.Types[0].NestedTypes.Add(nested);
+
+        _rename.RenameMethod("SampleLibrary", "", "Plain", "Secret", "Renamed", dryRun: false).Should().StartWith("Renamed 1 methods");
+        plain.FindMethod("Renamed").Should().NotBeNull();
+
+        _rename.RenameClass("SampleLibrary", "", "Plain", "Fancy").Should().Be("[DRY RUN] Class rename plan: Plain => Fancy");
+        _rename.RenameClass("SampleLibrary", "", "Plain", "Fancy", dryRun: false).Should().StartWith("Renamed class: Plain => Fancy.");
+        plain.Name.String.Should().Be("Fancy");
+        nested.Name.String.Should().Be("Plain");
+
+        _rename.RenameClass("SampleLibrary", "", "Missing", "X").Should().StartWith("Class 'Missing' not found");
+    }
+
     [Fact]
     public void Save_assembly_never_overwrites() {
         Load(Sample);
