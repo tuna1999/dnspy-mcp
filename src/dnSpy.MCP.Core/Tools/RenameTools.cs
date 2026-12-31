@@ -13,15 +13,12 @@ namespace dnSpy.MCP.Core.Tools {
         public RenameTools(McpContext ctx) => _ctx = ctx;
 
         private TypeDef? FindType(string assembly, string @namespace, string className) {
+            var fullName = FullName(@namespace, className);
             foreach (var loaded in _ctx.AssemblyLoader.GetDocuments()) {
                 if (!string.Equals(loaded.AssemblyName ?? loaded.Name, assembly, StringComparison.OrdinalIgnoreCase))
                     continue;
                 foreach (var type in loaded.Module.GetTypes()) {
-                    // Nested types have an empty namespace too, but belong to their declaring type.
-                    if (@namespace.Length == 0 && type.IsNested)
-                        continue;
-                    if (string.Equals(type.Namespace, @namespace, StringComparison.Ordinal)
-                        && string.Equals(type.Name.String, className, StringComparison.Ordinal))
+                    if (type.FullName == fullName)
                         return type;
                 }
             }
@@ -53,19 +50,14 @@ namespace dnSpy.MCP.Core.Tools {
                     continue;
 
                 var mod = loaded.Module;
-                foreach (var type in mod.GetTypes()) {
-                    if (!string.Equals(type.Namespace, oldNamespace, StringComparison.Ordinal))
-                        continue;
+                var types = mod.GetTypes().Where(t => string.Equals(t.Namespace, oldNamespace, StringComparison.Ordinal)).ToList();
+                foreach (var type in types)
+                    plan.AppendLine($"{type.FullName} => {newNamespace}.{type.Name}");
 
-                    var oldFullName = type.FullName;
-                    var nextNamespace = (UTF8String)newNamespace;
-                    plan.AppendLine($"{oldFullName} => {newNamespace}.{type.Name}");
-
-                    if (!dryRun) {
-                        type.Namespace = nextNamespace;
-                        changedCount++;
-                        modifiedModule = mod;
-                    }
+                if (!dryRun && types.Count > 0) {
+                    RenameTypes(mod, types, t => t.Namespace = newNamespace);
+                    changedCount += types.Count;
+                    modifiedModule = mod;
                 }
             }
 
@@ -84,12 +76,14 @@ namespace dnSpy.MCP.Core.Tools {
         public string RenameClass(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
             [Description("Namespace containing the class; empty string if it has none")] string @namespace,
-            [Description("Current class name (without namespace)")] string oldClassName,
-            [Description("New class name") ] string newClassName,
+            [Description("Current class name (without namespace); Outer/Inner for a nested class, with the outer class's namespace")] string oldClassName,
+            [Description("New class name; for a nested class, only its own name (Inner)") ] string newClassName,
             [Description("Preview only, do not modify metadata")] bool dryRun = true) {
 
             if (string.IsNullOrWhiteSpace(assembly) || @namespace is null || string.IsNullOrWhiteSpace(oldClassName) || string.IsNullOrWhiteSpace(newClassName))
                 return "Error: assembly, namespace, oldClassName, newClassName are required.";
+            if (newClassName.Contains('/'))
+                return "Error: newClassName must be the class's own name, without its outer class.";
 
             if (_ctx.AssemblyLoader.GetDocuments().Count == 0)
                 return "Error: DocumentService not available.";
@@ -100,11 +94,11 @@ namespace dnSpy.MCP.Core.Tools {
                 return $"Class '{FullName(@namespace, oldClassName)}' not found in assembly '{assembly}'.";
 
             var oldFullName = target.FullName;
-            var newFullName = FullName(@namespace, newClassName);
+            var newFullName = oldFullName[..^target.Name.String.Length] + newClassName;
             if (dryRun)
                 return $"[DRY RUN] Class rename plan: {oldFullName} => {newFullName}";
 
-            target.Name = (UTF8String)newClassName;
+            RenameTypes(target.Module, new[] { target }, t => t.Name = newClassName);
             var saveResult = RefreshAfterRename(target.Module);
             return $"Renamed class: {oldFullName} => {newFullName}.{saveResult}";
         }
@@ -113,7 +107,7 @@ namespace dnSpy.MCP.Core.Tools {
         public string RenameMethod(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
             [Description("Namespace containing the class; empty string if it has none")] string @namespace,
-            [Description("Class name (without namespace)")] string className,
+            [Description("Class name (without namespace); Outer/Inner for a nested class, with the outer class's namespace")] string className,
             [Description("Method name or substring to match")] string methodName,
             [Description("New method name") ] string newName,
             [Description("If true, match methodName by substring; otherwise exact match") ] bool partialMatch = false,
@@ -164,6 +158,58 @@ namespace dnSpy.MCP.Core.Tools {
             var saveResult = RefreshAfterRename(targetType.Module);
             var related = matches.Count == matchCount ? "" : $" Also renamed {matches.Count - matchCount} related overrides and interface methods.";
             return $"Renamed {matchCount} methods in '{targetType.FullName}'.{related}{saveResult}";
+        }
+
+        /// <summary>
+        /// Attributes store typeof(...) values and enum types by name, even for types of the same
+        /// module, so those references must be found before the rename and updated after it.
+        /// </summary>
+        private static void RenameTypes(ModuleDef module, IReadOnlyList<TypeDef> types, Action<TypeDef> rename) {
+            var byName = types.ToLookup(t => t.FullName);
+            var references = new List<(TypeRef Reference, TypeDef Type)>();
+
+            foreach (var attribute in new MemberFinder().FindAll(module).CustomAttributes.Keys) {
+                foreach (var argument in attribute.ConstructorArguments)
+                    AddArgument(argument);
+                foreach (var named in attribute.NamedArguments) {
+                    AddType(named.Type);
+                    AddArgument(named.Argument);
+                }
+            }
+
+            foreach (var type in types)
+                rename(type);
+            foreach (var (reference, type) in references) {
+                reference.Namespace = type.Namespace;
+                reference.Name = type.Name;
+            }
+
+            void AddArgument(CAArgument argument) {
+                AddType(argument.Type);
+                switch (argument.Value) {
+                case TypeSig type: AddType(type); break;
+                case CAArgument boxed: AddArgument(boxed); break;
+                case IList<CAArgument> items:
+                    foreach (var item in items)
+                        AddArgument(item);
+                    break;
+                }
+            }
+
+            void AddType(TypeSig? sig) {
+                for (; sig != null; sig = sig.Next) {
+                    if (sig is GenericInstSig generic) {
+                        AddType(generic.GenericType);
+                        foreach (var argument in generic.GenericArguments)
+                            AddType(argument);
+                    }
+                    // A nested type's reference points to a reference to its outer type.
+                    for (var r = (sig as TypeDefOrRefSig)?.TypeRef; r != null; r = r.ResolutionScope as TypeRef) {
+                        if (r.DefinitionAssembly?.Name == module.Assembly?.Name && byName[r.FullName].FirstOrDefault() is { } type)
+                            references.Add((r, type));
+                    }
+                }
+            }
         }
 
         /// <summary>

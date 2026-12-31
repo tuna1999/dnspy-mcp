@@ -117,7 +117,7 @@ Two hosts share one tool core (`dnSpy.MCP.Core`):
 | Tool | Description |
 |------|-------------|
 | `rename_namespace` | Rename a namespace across matching types (dry-run supported) |
-| `rename_class` | Rename one class in an assembly+namespace (dry-run supported) |
+| `rename_class` | Rename one class in an assembly+namespace; write nested classes as `Outer/Inner` (dry-run supported) |
 | `rename_method` | Rename methods by exact or partial match, together with related overrides and interface methods (dry-run supported) |
 
 ### Debugger *(Extension only — needs the dnSpy host; not in headless)*

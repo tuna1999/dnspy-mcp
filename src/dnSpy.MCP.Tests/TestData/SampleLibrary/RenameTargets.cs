@@ -41,6 +41,38 @@ namespace FamilyNS {
         int IComparable.CompareTo(object? other) => 7;
     }
 
+    public class Shell<T> {
+        public interface INode { string In(T x); }
+        public class Node : INode { public virtual string In(T x) => "node"; }
+        public class Sub : Node {
+            public override string In(T x) => "sub";
+            public class Deep { public string Go() => "deep"; }
+        }
+    }
+
+    [AttributeUsage(AttributeTargets.Class)]
+    public class KindAttribute : Attribute {
+        public Type Type { get; }
+        public Type[]? Types { get; set; }
+        public object? Boxed { get; set; }
+        public KindAttribute(Type type) => Type = type;
+    }
+
+    [Kind(typeof(Node), Types = new[] { typeof(Shell<Node[]>.Node) }, Boxed = Color.Red)]
+    public class Crate {
+        public enum Color { None, Red }
+        public class Node { public string In(int x) => "crate"; }
+    }
+
+    public static class NestedRunner {
+        public static string Run() => string.Join(" ",
+            ((Shell<int>.INode)new Shell<int>.Node()).In(1), ((Shell<string>.INode)new Shell<string>.Sub()).In(""),
+            new Shell<int>.Sub.Deep().Go(), new Crate.Node().In(1),
+            Kind.Type == typeof(Crate.Node), Kind.Types![0] == typeof(Shell<Crate.Node[]>.Node), Kind.Boxed is Crate.Color.Red);
+
+        private static KindAttribute Kind => (KindAttribute)Attribute.GetCustomAttribute(typeof(Crate), typeof(KindAttribute))!;
+    }
+
     public static class Runner {
         public static string Run() => string.Join(" ",
             ((IPlain)new Implicit()).Do(), new Implicit().Do(),

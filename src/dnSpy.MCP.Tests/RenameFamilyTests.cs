@@ -17,6 +17,7 @@ public sealed class RenameFamilyTests : IDisposable {
     private const string Expected =
         "implicit implicit explicit explicit-generic own int string base mid leaf unrelated holder outside extra 7 dim";
 
+    private const string NestedExpected = "node sub deep crate True True True";
     private readonly string _dir = Directory.CreateTempSubdirectory("dnspy-mcp-rename").FullName;
     private readonly DnlibAssemblyLoader _loader = new();
     private readonly RenameTools _rename;
@@ -70,11 +71,57 @@ public sealed class RenameFamilyTests : IDisposable {
     public void Related_methods_are_renamed_together_and_the_saved_code_runs(string type, string method, string renamed) {
         Rename(type, method).Should().StartWith("Renamed");
         TypesWith("Renamed").Should().Equal(renamed.Split(' '));
+        SaveAndRun("Runner").Should().Be(Expected);
+    }
 
+    private object? SaveAndRun(string runner, string @namespace = "FamilyNS") {
         var path = Path.Combine(_dir, "saved.dll");
         _assemblies.SaveAssembly("SampleLibrary", path).Should().StartWith("Saved");
         var saved = new AssemblyLoadContext("renamed").LoadFromStream(new MemoryStream(File.ReadAllBytes(path)));
-        saved.GetType("FamilyNS.Runner")!.GetMethod("Run")!.Invoke(null, null).Should().Be(Expected);
+        return saved.GetType($"{@namespace}.{runner}")!.GetMethod("Run")!.Invoke(null, null);
+    }
+
+    [Theory]
+    [InlineData("Shell`1/INode", "In", "Shell`1/INode Shell`1/Node Shell`1/Sub")]
+    [InlineData("Shell`1/Sub", "In", "Shell`1/INode Shell`1/Node Shell`1/Sub")]
+    [InlineData("Shell`1/Sub/Deep", "Go", "Shell`1/Sub/Deep")]
+    [InlineData("Crate/Node", "In", "Crate/Node")]
+    public void Methods_of_nested_classes_can_be_renamed(string type, string method, string renamed) {
+        Rename(type, method).Should().StartWith("Renamed");
+        _module.GetTypes().Where(t => t.Methods.Any(m => m.Name == "Renamed")).Select(t => t.FullName)
+            .Should().BeEquivalentTo(renamed.Split(' ').Select(t => $"FamilyNS.{t}"));
+        SaveAndRun("NestedRunner").Should().Be(NestedExpected);
+    }
+
+    [Theory]
+    [InlineData("Shell`1/Node", "Shell`1/Renamed")]
+    [InlineData("Shell`1/Sub/Deep", "Shell`1/Sub/Renamed")]
+    [InlineData("Crate/Node", "Crate/Renamed")]
+    [InlineData("Crate/Color", "Crate/Renamed")]
+    [InlineData("Crate", "Renamed")]
+    public void Nested_classes_can_be_renamed_and_the_saved_code_runs(string type, string renamed) {
+        _rename.RenameClass("SampleLibrary", "FamilyNS", type, "Renamed")
+            .Should().Be($"[DRY RUN] Class rename plan: FamilyNS.{type} => FamilyNS.{renamed}");
+        _rename.RenameClass("SampleLibrary", "FamilyNS", type, "Renamed", dryRun: false)
+            .Should().StartWith($"Renamed class: FamilyNS.{type} => FamilyNS.{renamed}.");
+        _module.GetTypes().Where(t => t.Name == "Renamed").Select(t => t.FullName).Should().Equal($"FamilyNS.{renamed}");
+        // Attributes must follow a second rename too.
+        _rename.RenameClass("SampleLibrary", "FamilyNS", renamed, "Again", dryRun: false).Should().StartWith("Renamed class");
+        SaveAndRun("NestedRunner").Should().Be(NestedExpected);
+    }
+
+    [Fact]
+    public void Attributes_follow_a_renamed_namespace() {
+        _rename.RenameNamespace("SampleLibrary", "FamilyNS", "Moved.NS", dryRun: false).Should().StartWith("Renamed namespace");
+        _module.GetTypes().Should().NotContain(t => t.Namespace == "FamilyNS");
+        SaveAndRun("NestedRunner", "Moved.NS").Should().Be(NestedExpected);
+    }
+
+    [Fact]
+    public void Nested_classes_need_their_outer_class_and_a_simple_new_name() {
+        _rename.RenameClass("SampleLibrary", "FamilyNS", "Node", "X").Should().StartWith("Class 'FamilyNS.Node' not found");
+        _rename.RenameClass("SampleLibrary", "FamilyNS", "Crate/Node", "Crate/X", dryRun: false).Should().StartWith("Error");
+        _module.Find("FamilyNS.Crate/Node", false).Should().NotBeNull();
     }
 
     [Fact]
