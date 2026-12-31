@@ -7,4 +7,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- One resource per class in FormNS, named the way ResourceManager looks it up. -->
+  <ItemGroup>
+    <EmbeddedResource Update="*.resx" LogicalName="FormNS.%(Filename).resources" />
+  </ItemGroup>
+
 </Project>

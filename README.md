@@ -164,7 +164,7 @@ Unavailable/optimized-out values retain provider errors rather than fake nulls.
 - **Multiple assemblies?** Call `list_loaded_assemblies` first; search tools accept an optional `assembly` parameter to scope results.
 - **Method identifiers** — all method-accepting tools resolve hex tokens, plain tokens, full names, then short names via one shared resolver. Prefer full names (`Namespace.Class::Method`) to avoid ambiguity.
 - **Mutating tools** (`rename_*`, `update_method_body`, `patch_il`) are dry-run by default — pass `dryRun: false` to apply, then `save_assembly` to write the result to a new file.
-- **Rename limits** — `rename_method` refuses a method that overrides or implements one from another assembly, such as `ToString` or `Dispose`. Callers in other assemblies and names stored in strings (reflection) are not updated.
+- **Rename limits** — `rename_method` refuses a method that overrides or implements one from another assembly, such as `ToString` or `Dispose`. Callers in other assemblies and names stored in strings (reflection) are not updated. `rename_class` and `rename_namespace` copy a class's embedded resource (such as a WinForms form's) to the new name and keep the old one; translations in satellite assemblies, WPF XAML, class names inside resource data (objects of the app's own classes stored in a `.resx`) and files loaded by namespace (`GetManifestResourceStream(typeof(X), "a.png")`) are not updated.
 
 ## Getting Started
 

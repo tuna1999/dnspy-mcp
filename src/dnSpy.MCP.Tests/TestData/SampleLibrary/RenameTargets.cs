@@ -1,5 +1,21 @@
 using System;
 
+// Classes that load a resource by their own name, as WinForms forms do, or by a fixed string.
+namespace FormNS {
+    public class Panel {
+        public class Dialog { }
+    }
+
+    public static class Strings {
+        public static string? Text => new System.Resources.ResourceManager("FormNS.Strings", typeof(Strings).Assembly).GetString("Text");
+    }
+
+    public static class FormRunner {
+        public static string Run() => string.Join(" ", Text(typeof(Panel)), Text(typeof(Panel.Dialog)), Strings.Text);
+        private static string? Text(Type form) => new System.Resources.ResourceManager(form).GetString("Text");
+    }
+}
+
 // Methods whose names are tied together by overrides and interfaces; see RenameFamilyTests.
 namespace FamilyNS {
     public interface IPlain { string Do(); }

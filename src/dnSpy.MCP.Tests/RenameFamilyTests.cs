@@ -117,6 +117,39 @@ public sealed class RenameFamilyTests : IDisposable {
         SaveAndRun("NestedRunner", "Moved.NS").Should().Be(NestedExpected);
     }
 
+    [Theory]
+    [InlineData("Panel", "Renamed", "FormNS.Renamed.resources")]
+    [InlineData("Panel/Dialog", "Renamed", "FormNS.Renamed.resources")]
+    [InlineData("Strings", "Renamed", "FormNS.Renamed.resources")]
+    public void Resources_follow_a_renamed_class(string type, string newName, string resource) {
+        var before = _module.Resources.Count;
+        _rename.RenameClass("SampleLibrary", "FormNS", type, newName);
+        _module.Resources.Should().HaveCount(before, "a dry run changes nothing");
+
+        _rename.RenameClass("SampleLibrary", "FormNS", type, newName, dryRun: false).Should().Contain(resource);
+        _module.Resources.Should().HaveCount(before + 1);
+        SaveAndRun("FormRunner", "FormNS").Should().Be("text text text");
+    }
+
+    [Fact]
+    public void Resources_follow_a_renamed_namespace_and_a_second_rename() {
+        _rename.RenameNamespace("SampleLibrary", "FormNS", "Moved.NS", dryRun: false).Should().StartWith("Renamed namespace");
+        _rename.RenameClass("SampleLibrary", "Moved.NS", "Panel", "Again", dryRun: false).Should().StartWith("Renamed class");
+        SaveAndRun("FormRunner", "Moved.NS").Should().Be("text text text");
+
+        // Renaming back finds the original resource, so nothing is added twice.
+        _rename.RenameClass("SampleLibrary", "Moved.NS", "Again", "Panel", dryRun: false).Should().StartWith("Renamed class");
+        _module.Resources.Select(r => r.Name.String).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void Warns_when_the_new_name_already_has_a_different_resource() {
+        _module.Resources.Add(new EmbeddedResource("FormNS.Taken.resources", new byte[] { 1 }));
+        _rename.RenameClass("SampleLibrary", "FormNS", "Panel", "Taken", dryRun: false)
+            .Should().StartWith("Renamed class").And.Contain("Warning").And.Contain("FormNS.Taken.resources");
+        _module.Resources.FindEmbeddedResource("FormNS.Taken.resources").Length.Should().Be(1);
+    }
+
     [Fact]
     public void Nested_classes_need_their_outer_class_and_a_simple_new_name() {
         _rename.RenameClass("SampleLibrary", "FamilyNS", "Node", "X").Should().StartWith("Class 'FamilyNS.Node' not found");

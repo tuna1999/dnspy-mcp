@@ -28,7 +28,7 @@ namespace dnSpy.MCP.Core.Tools {
         private static string FullName(string @namespace, string className) =>
             @namespace.Length == 0 ? className : $"{@namespace}.{className}";
 
-        [Description("Renames a namespace across matching types in an assembly. Use dryRun=true (default) to preview changes without modifying metadata.")]
+        [Description("Renames a namespace across matching types in an assembly. Resources named after those types (eg. WinForms forms) are copied to the new name. Use dryRun=true (default) to preview changes without modifying metadata.")]
         public string RenameNamespace(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
             [Description("Current namespace to replace")] string oldNamespace,
@@ -44,6 +44,7 @@ namespace dnSpy.MCP.Core.Tools {
             var plan = new StringBuilder();
             var changedCount = 0;
             ModuleDef? modifiedModule = null;
+            var resources = "";
 
             foreach (var loaded in _ctx.AssemblyLoader.GetDocuments()) {
                 if (!string.Equals(loaded.AssemblyName ?? loaded.Name, assembly, StringComparison.OrdinalIgnoreCase))
@@ -55,7 +56,7 @@ namespace dnSpy.MCP.Core.Tools {
                     plan.AppendLine($"{type.FullName} => {newNamespace}.{type.Name}");
 
                 if (!dryRun && types.Count > 0) {
-                    RenameTypes(mod, types, t => t.Namespace = newNamespace);
+                    resources += RenameTypes(mod, types, t => t.Namespace = newNamespace);
                     changedCount += types.Count;
                     modifiedModule = mod;
                 }
@@ -69,10 +70,10 @@ namespace dnSpy.MCP.Core.Tools {
 
             _ctx.TreeRefresh.NotifyNamespaceRenamed(assembly, oldNamespace, newNamespace);
             var saveResult = RefreshAfterRename(modifiedModule);
-            return $"Renamed namespace for {changedCount} types in assembly '{assembly}'.{saveResult}";
+            return $"Renamed namespace for {changedCount} types in assembly '{assembly}'.{resources}{saveResult}";
         }
 
-        [Description("Renames one class (type) in an assembly+namespace. Use dryRun=true (default) to preview first.")]
+        [Description("Renames one class (type) in an assembly+namespace. A resource named after the class (eg. a WinForms form's) is copied to the new name. Use dryRun=true (default) to preview first.")]
         public string RenameClass(
             [Description("Assembly simple name (eg. MyAssembly)")] string assembly,
             [Description("Namespace containing the class; empty string if it has none")] string @namespace,
@@ -98,9 +99,9 @@ namespace dnSpy.MCP.Core.Tools {
             if (dryRun)
                 return $"[DRY RUN] Class rename plan: {oldFullName} => {newFullName}";
 
-            RenameTypes(target.Module, new[] { target }, t => t.Name = newClassName);
+            var resources = RenameTypes(target.Module, new[] { target }, t => t.Name = newClassName);
             var saveResult = RefreshAfterRename(target.Module);
-            return $"Renamed class: {oldFullName} => {newFullName}.{saveResult}";
+            return $"Renamed class: {oldFullName} => {newFullName}.{resources}{saveResult}";
         }
 
         [Description("Renames methods in a class by exact or partial match, together with the overrides and interface methods that must keep the same name. Refused if one of those is in another assembly. Use dryRun=true (default) to preview first.")]
@@ -163,8 +164,9 @@ namespace dnSpy.MCP.Core.Tools {
         /// <summary>
         /// Attributes store typeof(...) values and enum types by name, even for types of the same
         /// module, so those references must be found before the rename and updated after it.
+        /// Returns a note about the resources that follow the types.
         /// </summary>
-        private static void RenameTypes(ModuleDef module, IReadOnlyList<TypeDef> types, Action<TypeDef> rename) {
+        private static string RenameTypes(ModuleDef module, IReadOnlyList<TypeDef> types, Action<TypeDef> rename) {
             var byName = types.ToLookup(t => t.FullName);
             var references = new List<(TypeRef Reference, TypeDef Type)>();
 
@@ -177,12 +179,17 @@ namespace dnSpy.MCP.Core.Tools {
                 }
             }
 
+            var resources = types.Concat(types.SelectMany(t => t.GetTypes()))
+                .Select(t => (Type: t, Resource: module.Resources.FindEmbeddedResource(ResourceName(t))))
+                .Where(r => r.Resource != null).ToList();
+
             foreach (var type in types)
                 rename(type);
             foreach (var (reference, type) in references) {
                 reference.Namespace = type.Namespace;
                 reference.Name = type.Name;
             }
+            return CopyResources(module, resources);
 
             void AddArgument(CAArgument argument) {
                 AddType(argument.Type);
@@ -210,6 +217,35 @@ namespace dnSpy.MCP.Core.Tools {
                     }
                 }
             }
+        }
+
+        /// <summary>The name ResourceManager(Type) looks for; it leaves out the outer classes.</summary>
+        private static string ResourceName(TypeDef type) {
+            var outermost = type;
+            while (outermost.DeclaringType is { } outer)
+                outermost = outer;
+            return FullName(outermost.Namespace, type.Name) + ".resources";
+        }
+
+        /// <summary>
+        /// Copies instead of renaming: generated Resources classes and nested classes with the same
+        /// name can still ask for the old name, through a string that may be encrypted.
+        /// </summary>
+        private static string CopyResources(ModuleDef module, List<(TypeDef Type, EmbeddedResource Resource)> resources) {
+            var note = new StringBuilder();
+            foreach (var (type, resource) in resources) {
+                var name = ResourceName(type);
+                if (name == resource.Name)
+                    continue;
+                var data = resource.CreateReader().ToArray();
+                if (module.Resources.Find(name) is not { } existing) {
+                    module.Resources.Add(new EmbeddedResource(name, data, resource.Attributes));
+                    note.Append($" Copied resource {resource.Name} => {name}.");
+                }
+                else if (existing is not EmbeddedResource embedded || !embedded.CreateReader().ToArray().AsSpan().SequenceEqual(data))
+                    note.Append($" Warning: a different resource named {name} already exists, so {type.FullName} will load that one instead of {resource.Name}.");
+            }
+            return note.ToString();
         }
 
         /// <summary>
