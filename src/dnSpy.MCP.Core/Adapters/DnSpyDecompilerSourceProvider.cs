@@ -16,7 +16,6 @@ namespace dnSpy.MCP.Core.Adapters;
 /// </summary>
 public sealed class DnSpyDecompilerSourceProvider : ISourceDecompiler {
     private readonly IDecompiler _decompiler;
-    private static readonly Indenter DefaultIndenter = new(4, 4, true);
 
     public DnSpyDecompilerSourceProvider(IDecompiler decompiler) {
         _decompiler = decompiler ?? throw new ArgumentNullException(nameof(decompiler));
@@ -43,7 +42,8 @@ public sealed class DnSpyDecompilerSourceProvider : ISourceDecompiler {
     private string DecompileCore(
         Action<IDecompiler, IDecompilerOutput, DecompilationContext> decompose) {
         var writer = new StringWriter();
-        using var output = new TextWriterDecompilerOutput(writer, DefaultIndenter);
+        // An Indenter holds the current indentation, so overlapping calls can't share one.
+        using var output = new TextWriterDecompilerOutput(writer, new Indenter(4, 4, true));
         // Token from McpServerHost's tool timeout — the decompiler aborts instead of
         // running to completion as an abandoned CPU-burning task after a client timeout.
         decompose(_decompiler, output, new DecompilationContext {

@@ -210,6 +210,22 @@ public class HeadlessE2ETests {
         string.Join("\n", resp["result"]!["content"]!.AsArray()
             .Select(c => c!["text"]?.GetValue<string>() ?? ""));
 
+    [Fact]
+    public async Task Overlapping_decompile_calls_keep_their_indentation() {
+        const string call = "{\"name\":\"decompile_type\",\"arguments\":{\"typeFullName\":\"FamilyNS.NestedRunner\"}}";
+        using var hp = new HeadlessProcess("--load",
+            Path.Combine(AppContext.BaseDirectory, "SampleLibrary.dll"));
+        await InitializeAsync(hp);
+        await hp.NotifyAsync("notifications/initialized");
+        var expected = ToolText(await hp.RequestAsync(2, "tools/call", call));
+        expected.Should().Contain("string Run()");
+
+        for (var id = 100; id < 200; id++)
+            await hp.SendAsync(id, "tools/call", call);
+        for (var id = 100; id < 200; id++)
+            ToolText(await hp.ReadResponseAsync(id)).Should().Be(expected);
+    }
+
     /// <summary>
     /// PR #1 regression: load_assembly must register the document via TryGetOrCreate
     /// (not CreateDocument) so list/search see it, and close→load must be repeatable.
